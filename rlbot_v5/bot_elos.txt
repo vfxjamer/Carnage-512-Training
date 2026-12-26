@@ -1,0 +1,33 @@
+# Drop each bot's 1v1 ELO rating or Rocket League 1v1 rank after '='.
+
+[Silver]
+Beast from the East = 314  # Silver 2
+TensorBot = 238            # Silver 1
+
+[Gold]
+Phoenix CS = 537           # Gold 2
+
+[Platinum]
+PARTY CANNON V@ = 717      # Platinum 2
+Noob Black = 625           # Gold 3 Div 4 (borderline Plat 1)
+Willo 24k = 717            # Platinum 2 in 1s
+
+[Diamond]
+Necto = 899                # Diamond 2 in 1s
+Element = 837              # Diamond 1 in 1s
+
+[Grand Champ]
+Nexto = 1102               # Leaderboard #26
+Rain = 1390                # Leaderboard #18
+Ripple v1.0 = 1100         # Champ 3 Div 1 in 1s
+Ducky = 1011               # Leaderboard #27
+Wisp v2-75B = 1200         # Grand Champ 1 in 1s
+Fury = 1327                # Leaderboard #20
+Ripple v1.1 = 1190         # Leaderboard #23
+
+[SSL]
+ChronosV2.1 = 1680         # Supersonic Legend in 1s
+GalactusV2 = 1485          # Leaderboard #15
+Megabyte = 1372            # Leaderboard #19
+Kira = 1402                # Leaderboard #16
+Dice = 1400                # Supersonic Legend in 1s
