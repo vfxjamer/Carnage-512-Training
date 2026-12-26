@@ -207,11 +207,15 @@ namespace {
 				{ new WallAirDribbleState(), 12.5f }
 			});
 		case 3:
-		case 4:
 			return new CombinedState({
 				{ random(), 50.f },
 				{ new AerialShotState(), 25.f },
 				{ new WallAirDribbleState(), 25.f }
+			});
+		case 4:
+			return new CombinedState({
+				{ new KickoffState(), 50.f },
+				{ random(), 50.f }
 			});
 		default:
 			throw std::invalid_argument("Phase must be between 1 and 4");
@@ -802,7 +806,7 @@ int main(int argc, char* argv[]) {
 		} else if (activePhase == 3) {
 			RG_LOG("State setter: 50% RandomState / 25% AerialShot / 25% WallAirDribble");
 		} else if (activePhase == 4) {
-			RG_LOG("State setter: 50% RandomState / 25% AerialShot / 25% WallAirDribble (GCO ramp 10B->11B)");
+			RG_LOG("State setter: 50% KickoffState / 50% RandomState(true, true, false) (GCO ramp 10B->11B)");
 		}
 
 		const uint64_t stageStartTimesteps = runtime.countedTimesteps;

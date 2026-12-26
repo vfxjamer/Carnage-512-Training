@@ -25,6 +25,7 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
   - All non-`GoalAndConcede` rewards (including `AerialGoalBonus`, `GoalSpeed`, touches, boost, aerials, wavedashes, speedflip, demos) linearly strip from `1.0×` at `10B` down to `0.0×` at `11B+`, leaving **only `GoalAndConcede`**.
   - `gaeGamma` ramps linearly live from `0.990` at `10B` to `0.999` at `11B+`.
   - **Entropy controller** (hard cap `0.65` with brake): stage `0` decays to `0.45` → stage `1` slowly bumps to `0.60` → stage `2` decays to `0.40` → stage `3` holds inside `[0.40, 0.50]` indefinitely (`p4_stage` persisted in `entropy_controller.json`).
+  - **State setter**: `50% KickoffState` / `50% RandomState(true, true, false)`.
 - P1 uses fixed `entropyScale = 0.010`; P2 & P3 use the closed-loop entropy target controller decaying linearly from `0.60` → `0.45`.
 - Terminals: `NoTouchCondition(10)` + `GoalScoreCondition()`.
 - Training is open-ended past `11B` unless `--max-steps` is specified.
