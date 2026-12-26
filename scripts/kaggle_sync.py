@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional, Tuple
 
 
-DEFAULT_DATASET_ID = "peroplayer/carnage-lite-checkpoints"
+DEFAULT_DATASET_ID = "jam3r420/carnage-512-checkpoints"
 DEFAULT_CHECKPOINTS_DIR = Path("/kaggle/working/checkpoints")
 DEFAULT_LOG_FILE = Path("/kaggle/working/train.log")
 DEFAULT_STAGE_DIR = Path("/tmp/kaggle_dataset_stage")
