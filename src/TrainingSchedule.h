@@ -12,16 +12,19 @@ namespace Carnage::Training {
 	};
 
 	inline constexpr int kMinPhase = 1;
-	inline constexpr int kMaxPhase = 3;
+	inline constexpr int kMaxPhase = 4;
 
-	// P1-P3 cumulative step boundaries (P4-P7 deferred until P1-P3 rewards are locked in).
-	inline constexpr std::uint64_t kPhase1EndTimesteps = 100'000'000ULL;     // 100M
-	inline constexpr std::uint64_t kPhase2EndTimesteps = 1'000'000'000ULL;   // 1B
-	inline constexpr std::uint64_t kPhase3EndTimesteps = 11'000'000'000ULL;  // 11B
+	// P1-P4 cumulative step boundaries.
+	// P4 ramps non-GoalAndConcede rewards linearly 1.0 -> 0.0 and gamma 0.990 -> 0.999 from 10B to 11B,
+	// then stays in pure GCO indefinitely.
+	inline constexpr std::uint64_t kPhase1EndTimesteps = 100'000'000ULL;       // 100M
+	inline constexpr std::uint64_t kPhase2EndTimesteps = 1'000'000'000ULL;     // 1B
+	inline constexpr std::uint64_t kPhase3EndTimesteps = 10'000'000'000ULL;    // 10B
+	inline constexpr std::uint64_t kPhase4RampEndTimesteps = 11'000'000'000ULL; // 11B
 
-	inline constexpr std::uint64_t kOneVOneTimesteps = kPhase3EndTimesteps;
+	inline constexpr std::uint64_t kOneVOneTimesteps = kPhase4RampEndTimesteps;
 	inline constexpr std::uint64_t kTwoVTwoTimesteps = 0ULL;
-	inline constexpr std::uint64_t kCurrentRunTimesteps = kPhase3EndTimesteps;
+	inline constexpr std::uint64_t kCurrentRunTimesteps = 0ULL; // Open-ended (runs continuously past 11B).
 	inline constexpr std::uint64_t kCheckpointTimesteps = 100'000'000ULL;
 	inline constexpr bool kSaveCheckpointsOnlyOnInterval = true;
 	inline constexpr int kCheckpointsToKeep = -1; // Keep every 100M checkpoint (~12 MB each for 512x512x256).
@@ -49,6 +52,18 @@ namespace Carnage::Training {
 	inline constexpr float kEntropyControllerOverCapGain = 0.40f;
 	inline constexpr float kEntropyControllerMaxDelta = 0.004f;
 	inline constexpr float kEntropyControllerEmaDecay = 0.70f;
+
+	// Phase 4 (10B -> 11B GCO transition & steady state) gamma and entropy controller bounds.
+	inline constexpr float kPhase4GammaStart = 0.990f;
+	inline constexpr float kPhase4GammaEnd = 0.999f;
+	inline constexpr float kP4EntropyHardCap = 0.65f;
+	inline constexpr float kP4EntropyFirstFloor = 0.45f;
+	inline constexpr float kP4EntropyBumpTarget = 0.60f;
+	inline constexpr float kP4EntropyFinalLow = 0.40f;
+	inline constexpr float kP4EntropyFinalHigh = 0.50f;
+	inline constexpr float kP4EntropyOverCapGain = 0.60f;
+	inline constexpr float kP4EntropyBumpGain = 0.10f;
+	inline constexpr float kP4EntropyBumpMaxDelta = 0.0015f;
 
 	struct PhaseHyperparameters {
 		std::uint64_t startTimesteps;
@@ -94,6 +109,9 @@ namespace Carnage::Training {
 		float emaEntropy = 0.f;
 		bool hasEma = false;
 		int lastPhase = 0;
+		// Phase 4 state machine:
+		// 0 = decay -> 0.45, 1 = slowly bump -> 0.60, 2 = decay -> 0.40, 3 = hold inside [0.40, 0.50].
+		int p4Stage = 0;
 	};
 
 	constexpr bool IsEnabledPhase(int phase) {
@@ -101,7 +119,7 @@ namespace Carnage::Training {
 	}
 
 	constexpr int ParsePhaseArg(std::string_view arg) {
-		if (arg.size() == 1 && arg[0] >= '1' && arg[0] <= '3')
+		if (arg.size() == 1 && arg[0] >= '1' && arg[0] <= '4')
 			return static_cast<int>(arg[0] - '0');
 		return -1;
 	}
@@ -111,6 +129,7 @@ namespace Carnage::Training {
 		case 1: return "1 (Touch)";
 		case 2: return "2 (Score & Defend)";
 		case 3: return "3 (Plat-Diamond Mechs)";
+		case 4: return "4 (GCO Transition & Pure GCO)";
 		default: return "unknown";
 		}
 	}
@@ -120,6 +139,7 @@ namespace Carnage::Training {
 		case 1: return { 0ULL, kPhase1EndTimesteps, 50'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
 		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 75'000, kPPOMiniBatchSize, kPPOEpochs, 1.5e-4f, 0.990f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
 		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
+		case 4: return { kPhase3EndTimesteps, kPhase4RampEndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, kPhase4GammaStart, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		default: return {};
 		}
 	}
@@ -147,6 +167,7 @@ namespace Carnage::Training {
 			w.goalWeight = 30.0f;
 			break;
 		case 3: // Plat-Diamond Mechs
+		case 4: // Starts from P3 base weights; non-GoalAndConcede weights strip linearly 1.0 -> 0.0 over 10B -> 11B.
 			w.touchCooldownStrength = 12.0f;
 			w.touchAccel = 4.0f;
 			w.inAir = 0.05f;
@@ -168,19 +189,47 @@ namespace Carnage::Training {
 		return w;
 	}
 
-	/// Clamps requestedTimesteps to (0, kCurrentRunTimesteps], defaulting to kCurrentRunTimesteps.
+	/// Returns requestedTimesteps when positive, or 0 for open-ended training (no cap).
 	constexpr std::uint64_t BoundedRunTimesteps(std::int64_t requestedTimesteps) {
-		if (requestedTimesteps <= 0
-			|| static_cast<std::uint64_t>(requestedTimesteps) > kCurrentRunTimesteps)
+		if (requestedTimesteps <= 0)
 			return kCurrentRunTimesteps;
 		return static_cast<std::uint64_t>(requestedTimesteps);
 	}
 
-	/// Maps totalTimesteps to the corresponding 1v1 phase index in [1, 3].
+	/// Maps totalTimesteps to the corresponding 1v1 phase index in [1, 4].
 	constexpr int PhaseAtTimesteps(std::uint64_t totalTimesteps) {
 		if (totalTimesteps < kPhase1EndTimesteps) return 1;
 		if (totalTimesteps < kPhase2EndTimesteps) return 2;
-		return 3;
+		if (totalTimesteps < kPhase3EndTimesteps) return 3;
+		return 4;
+	}
+
+	/// Linear multiplier in [0, 1] for non-GoalAndConcede rewards during Phase 4 (1.0 at 10B -> 0.0 at 11B+).
+	constexpr float ScheduledPhase4NonGoalRewardMultiplier(std::uint64_t totalTimesteps) {
+		if (totalTimesteps <= kPhase3EndTimesteps)
+			return 1.0f;
+		if (totalTimesteps >= kPhase4RampEndTimesteps)
+			return 0.0f;
+		const double span = static_cast<double>(kPhase4RampEndTimesteps - kPhase3EndTimesteps);
+		const double progress = static_cast<double>(totalTimesteps - kPhase3EndTimesteps) / span;
+		return std::clamp(static_cast<float>(1.0 - progress), 0.0f, 1.0f);
+	}
+
+	/// Returns effective GAE gamma; ramps linearly 0.990 -> 0.999 from 10B to 11B in Phase 4.
+	constexpr float ScheduledGamma(int activePhase, std::uint64_t totalTimesteps) {
+		if (activePhase < 4)
+			return GetPhaseHyperparameters(activePhase).gamma;
+		if (totalTimesteps <= kPhase3EndTimesteps)
+			return kPhase4GammaStart;
+		if (totalTimesteps >= kPhase4RampEndTimesteps)
+			return kPhase4GammaEnd;
+		const double span = static_cast<double>(kPhase4RampEndTimesteps - kPhase3EndTimesteps);
+		const double progress = static_cast<double>(totalTimesteps - kPhase3EndTimesteps) / span;
+		return std::clamp(
+			static_cast<float>(kPhase4GammaStart + progress * (kPhase4GammaEnd - kPhase4GammaStart)),
+			kPhase4GammaStart,
+			kPhase4GammaEnd
+		);
 	}
 
 	/// Returns the active training phase for totalTimesteps when autoPhase is enabled (only advances forward).
@@ -252,13 +301,78 @@ namespace Carnage::Training {
 		return std::clamp(target, kEntropyTargetMin, kEntropyTargetMax);
 	}
 
-	/// Updates entropyScale using EMA-smoothed normalized Policy Entropy with a 2x downward brake above 0.60.
+	/// Updates entropyScale for P1 (fixed), P2-P3 (linear 0.60 -> 0.45), and P4 (hard cap 0.65:
+	/// stage 0 decay -> 0.45, stage 1 slow bump -> 0.60, stage 2 decay -> 0.40, stage 3 hold [0.40, 0.50]).
 	constexpr float StepEntropyController(
 		EntropyControllerState& state,
 		int activePhase,
 		std::uint64_t totalTimesteps,
 		float measuredEntropy
 	) {
+		if (activePhase == 4) {
+			if (state.lastPhase != 4) {
+				state.p4Stage = 0;
+				state.lastPhase = 4;
+			}
+			if (measuredEntropy >= 0.f && measuredEntropy <= 1.0001f) {
+				state.emaEntropy = state.hasEma
+					? (kEntropyControllerEmaDecay * state.emaEntropy + (1.f - kEntropyControllerEmaDecay) * measuredEntropy)
+					: measuredEntropy;
+				state.hasEma = true;
+			}
+			if (!state.hasEma)
+				return state.currentScale;
+
+			const float h = state.emaEntropy;
+			// Advance Phase 4 stage machine on threshold crossings.
+			if (state.p4Stage == 0 && h <= kP4EntropyFirstFloor)
+				state.p4Stage = 1;
+			else if (state.p4Stage == 1 && h >= kP4EntropyBumpTarget)
+				state.p4Stage = 2;
+			else if (state.p4Stage == 2 && h <= kP4EntropyFinalLow)
+				state.p4Stage = 3;
+
+			// Hard ceiling guard active across every Phase 4 stage.
+			if (h > kP4EntropyHardCap) {
+				const float error = kP4EntropyHardCap - h;
+				const float delta = std::clamp(error * kP4EntropyOverCapGain, -kEntropyControllerMaxDelta, 0.f);
+				state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
+				return state.currentScale;
+			}
+
+			float error = 0.f;
+			float gain = kEntropyControllerGain;
+			float maxUp = kEntropyControllerMaxDelta;
+			float maxDown = kEntropyControllerMaxDelta;
+			if (state.p4Stage == 0) {
+				// Decay toward 0.45.
+				error = kP4EntropyFirstFloor - h;
+			} else if (state.p4Stage == 1) {
+				// Slowly bump toward 0.60.
+				error = kP4EntropyBumpTarget - h;
+				gain = kP4EntropyBumpGain;
+				maxUp = kP4EntropyBumpMaxDelta;
+			} else if (state.p4Stage == 2) {
+				// Decay toward 0.40.
+				error = kP4EntropyFinalLow - h;
+			} else {
+				// Hold steady inside [0.40, 0.50] for the rest of runtime.
+				if (h < kP4EntropyFinalLow)
+					error = kP4EntropyFinalLow - h;
+				else if (h > kP4EntropyFinalHigh)
+					error = kP4EntropyFinalHigh - h;
+				else
+					return state.currentScale;
+			}
+
+			const float absError = error < 0.f ? -error : error;
+			if (absError > kEntropyControllerDeadband) {
+				const float delta = std::clamp(error * gain, -maxDown, maxUp);
+				state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
+			}
+			return state.currentScale;
+		}
+
 		const float targetH = ScheduledTargetEntropy(activePhase, totalTimesteps);
 		if (targetH < 0.f) {
 			state.currentScale = kPhase1EntropyScale;

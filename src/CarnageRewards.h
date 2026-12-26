@@ -2323,6 +2323,14 @@ namespace RLGC {
 			return child;
 		}
 
+		float GetWeight() const {
+			return weight;
+		}
+
+		void SetWeight(float newWeight) {
+			weight = newWeight;
+		}
+
 		Carnage::Metrics::EpisodeRewardStats TakeEpisodeStats() {
 			Carnage::Metrics::EpisodeRewardStats result = episodeStats;
 			episodeStats = {};

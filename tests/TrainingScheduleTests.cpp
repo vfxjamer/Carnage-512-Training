@@ -13,7 +13,7 @@
 int main() {
 	using namespace Carnage::Training;
 
-	for (int p = 1; p <= 3; p++) {
+	for (int p = 1; p <= 4; p++) {
 		CHECK(IsEnabledPhase(p));
 		const auto h = GetPhaseHyperparameters(p);
 		CHECK(h.twoVTwoShare == 0.0);
@@ -23,17 +23,20 @@ int main() {
 	}
 	CHECK(!IsEnabledPhase(-1));
 	CHECK(!IsEnabledPhase(0));
-	CHECK(!IsEnabledPhase(4));
+	CHECK(!IsEnabledPhase(5));
 
 	CHECK(ParsePhaseArg("0") == -1);
 	CHECK(ParsePhaseArg("1") == 1);
 	CHECK(ParsePhaseArg("2") == 2);
 	CHECK(ParsePhaseArg("3") == 3);
-	CHECK(ParsePhaseArg("4") == -1);
+	CHECK(ParsePhaseArg("4") == 4);
+	CHECK(ParsePhaseArg("5") == -1);
 	CHECK(ParsePhaseArg("10") == -1);
 	CHECK(ParsePhaseArg("abc") == -1);
 
-	CHECK(kCurrentRunTimesteps == 11'000'000'000ULL);
+	CHECK(kCurrentRunTimesteps == 0ULL);
+	CHECK(kPhase3EndTimesteps == 10'000'000'000ULL);
+	CHECK(kPhase4RampEndTimesteps == 11'000'000'000ULL);
 	CHECK(kCheckpointTimesteps == 100'000'000ULL);
 	CHECK(kSaveCheckpointsOnlyOnInterval);
 	CHECK(kCheckpointsToKeep == -1);
@@ -46,10 +49,10 @@ int main() {
 	CHECK(std::abs(kConcedeScale - (-0.8f)) < 1e-6f);
 	CHECK(std::abs(kAerialGoalBonusFraction - 0.40f) < 1e-6f);
 
-	CHECK(BoundedRunTimesteps(0) == kCurrentRunTimesteps);
-	CHECK(BoundedRunTimesteps(-5) == kCurrentRunTimesteps);
+	CHECK(BoundedRunTimesteps(0) == 0ULL);
+	CHECK(BoundedRunTimesteps(-5) == 0ULL);
 	CHECK(BoundedRunTimesteps(500'000'000) == 500'000'000ULL);
-	CHECK(BoundedRunTimesteps(600'000'000'000ULL) == kCurrentRunTimesteps);
+	CHECK(BoundedRunTimesteps(50'000'000'000ULL) == 50'000'000'000ULL);
 
 	// Verify P1-P3 hyperparameters.
 	const auto p1 = GetPhaseHyperparameters(1);
@@ -65,7 +68,12 @@ int main() {
 	const auto p3 = GetPhaseHyperparameters(3);
 	CHECK(p3.lr == 1e-4f && p3.gamma == 0.993f);
 	CHECK(p3.timestepsPerIteration == 100'000 && p3.miniBatchSize == 25'000 && p3.oldVersionChance == 0.15f);
-	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 11'000'000'000ULL);
+	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 10'000'000'000ULL);
+
+	const auto p4 = GetPhaseHyperparameters(4);
+	CHECK(p4.lr == 1e-4f && std::abs(p4.gamma - 0.990f) < 1e-6f);
+	CHECK(p4.timestepsPerIteration == 100'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
+	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
 	// Verify P1-P3 reward weights.
 	const auto r1 = GetPhaseRewardWeights(1);
@@ -140,22 +148,76 @@ int main() {
 		CHECK(std::abs(StepEntropyController(hi, 2, kPhase1EndTimesteps, 0.05f) - kEntropyScaleMax) < 1e-6f);
 	}
 
-	// Phase boundaries and auto-phase advancement (P1-P3).
+	// Verify Phase 4 linear non-GoalAndConcede strip (10B -> 11B) and gamma ramp (0.990 -> 0.999).
+	const std::uint64_t p4Mid = kPhase3EndTimesteps + (kPhase4RampEndTimesteps - kPhase3EndTimesteps) / 2ULL;
+	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase3EndTimesteps - 1) - 1.0f) < 1e-6f);
+	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase3EndTimesteps) - 1.0f) < 1e-6f);
+	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(p4Mid) - 0.5f) < 1e-5f);
+	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase4RampEndTimesteps) - 0.0f) < 1e-6f);
+	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.0f) < 1e-6f);
+
+	CHECK(std::abs(ScheduledGamma(3, kPhase3EndTimesteps - 1) - 0.993f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase3EndTimesteps) - 0.990f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, p4Mid) - 0.9945f) < 1e-5f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps) - 0.999f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.999f) < 1e-6f);
+
+	// Verify Phase 4 4-stage entropy controller (hard cap 0.65: decay->0.45, slow bump->0.60, decay->0.40, hold [0.40, 0.50]).
+	{
+		EntropyControllerState p4ec = { 0.040f, 0.60f, true, 3, 0 };
+		// Enters P4 in stage 0, pulls down when above 0.45.
+		const float s0 = StepEntropyController(p4ec, 4, kPhase3EndTimesteps, 0.60f);
+		CHECK(p4ec.lastPhase == 4 && p4ec.p4Stage == 0 && s0 < 0.040f);
+
+		// Hard cap guard at > 0.65 fires downward strongly.
+		p4ec = { 0.040f, 0.68f, true, 4, 1 };
+		const float sCap = StepEntropyController(p4ec, 4, p4Mid, 0.68f);
+		CHECK(sCap < 0.040f && std::abs(sCap - (0.040f - kEntropyControllerMaxDelta)) < 1e-6f);
+
+		// Crossing down to 0.45 advances stage 0 -> stage 1 and slowly bumps upward (capped at kP4EntropyBumpMaxDelta).
+		p4ec = { 0.040f, 0.44f, true, 4, 0 };
+		const float sBump = StepEntropyController(p4ec, 4, p4Mid, 0.44f);
+		CHECK(p4ec.p4Stage == 1 && sBump > 0.040f);
+		CHECK((sBump - 0.040f) <= kP4EntropyBumpMaxDelta + 1e-6f);
+
+		// Crossing up to 0.60 advances stage 1 -> stage 2 and decays downward toward 0.40.
+		p4ec = { 0.040f, 0.60f, true, 4, 1 };
+		const float sDecay = StepEntropyController(p4ec, 4, p4Mid, 0.60f);
+		CHECK(p4ec.p4Stage == 2 && sDecay < 0.040f);
+
+		// Crossing down to 0.40 advances stage 2 -> stage 3 (hold [0.40, 0.50]).
+		p4ec = { 0.040f, 0.40f, true, 4, 2 };
+		const float sHoldEnter = StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.40f);
+		CHECK(p4ec.p4Stage == 3 && std::abs(sHoldEnter - 0.040f) < 1e-6f);
+
+		// Inside [0.40, 0.50], scale holds flat.
+		CHECK(std::abs(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.45f) - 0.040f) < 1e-6f);
+		// Below 0.40, scale increases; above 0.50, scale decreases.
+		p4ec = { 0.040f, 0.35f, true, 4, 3 };
+		CHECK(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.35f) > 0.040f);
+		p4ec = { 0.040f, 0.55f, true, 4, 3 };
+		CHECK(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.55f) < 0.040f);
+	}
+
+	// Phase boundaries and auto-phase advancement (P1-P4).
 	CHECK(PhaseAtTimesteps(0) == 1);
 	CHECK(PhaseAtTimesteps(kPhase1EndTimesteps - 1) == 1);
 	CHECK(PhaseAtTimesteps(kPhase1EndTimesteps) == 2);
 	CHECK(PhaseAtTimesteps(kPhase2EndTimesteps - 1) == 2);
 	CHECK(PhaseAtTimesteps(kPhase2EndTimesteps) == 3);
-	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps) == 3);
-	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps + 50'000'000'000ULL) == 3);
+	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps - 1) == 3);
+	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps) == 4);
+	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps + 50'000'000'000ULL) == 4);
 
 	CHECK(EffectivePhaseAt(1, kPhase1EndTimesteps, true) == 2);
 	CHECK(EffectivePhaseAt(3, kPhase1EndTimesteps, true) == 3);
+	CHECK(EffectivePhaseAt(3, kPhase3EndTimesteps, true) == 4);
 	CHECK(EffectivePhaseAt(1, kPhase1EndTimesteps, false) == 1);
 	CHECK(PhaseRunLimitTimesteps(1, kCurrentRunTimesteps, true) == kPhase1EndTimesteps);
 	CHECK(PhaseRunLimitTimesteps(2, 500'000'000ULL, true) == 500'000'000ULL);
 	CHECK(PhaseRunLimitTimesteps(1, kCurrentRunTimesteps, false) == kCurrentRunTimesteps);
-	CHECK(PhaseRunLimitTimesteps(3, kCurrentRunTimesteps, true) == kCurrentRunTimesteps);
+	CHECK(PhaseRunLimitTimesteps(3, kCurrentRunTimesteps, true) == kPhase3EndTimesteps);
+	CHECK(PhaseRunLimitTimesteps(4, kCurrentRunTimesteps, true) == 0ULL);
 
 	CHECK(ModeAt(0) == GameMode::OneVOne);
 	CHECK(ScheduledTeamSpirit(0) == 0.0f);

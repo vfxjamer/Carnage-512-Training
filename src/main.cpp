@@ -82,6 +82,9 @@ namespace {
 		std::string name;
 		std::string firePrefix;
 		EpisodeMetricReward* metric = nullptr;
+		size_t rewardIndex = 0;
+		float baseWeight = 0.f;
+		bool isGoalConcede = false;
 	};
 
 	struct PendingArenaStepRecord {
@@ -120,7 +123,7 @@ namespace {
 
 	PhaseSettings GetPhaseSettings(int phase) {
 		if (!Carnage::Training::IsEnabledPhase(phase))
-			throw std::invalid_argument("Phase must be between 1 and 3");
+			throw std::invalid_argument("Phase must be between 1 and 4");
 		const auto h = Carnage::Training::GetPhaseHyperparameters(phase);
 		return { h.timestepsPerIteration, h.miniBatchSize, h.lr, h.lr, h.gamma };
 	}
@@ -129,25 +132,30 @@ namespace {
 		int phase,
 		const std::shared_ptr<KickoffOnlyContext>& kickoffOnlyCtx,
 		float teamSpirit,
-		uint64_t = 0
+		uint64_t stageStartTimesteps = 0
 	) {
 		std::vector<WeightedReward> result;
 		const auto w = Carnage::Training::GetPhaseRewardWeights(phase);
 		const float zsScale = Carnage::Training::kZeroSumOpponentScale;
-		auto addZeroSum = [&](const char* name, Reward* reward, float weight) {
-			if (weight <= 0.f) {
+		const float nonGoalMult = (phase == 4)
+			? Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(stageStartTimesteps)
+			: 1.0f;
+		auto addZeroSum = [&](const char* name, Reward* reward, float baseWeight) {
+			if (baseWeight <= 0.f) {
 				delete reward;
 				return;
 			}
+			const float effectiveWeight = baseWeight * nonGoalMult;
 			reward = new ZeroSumReward(reward, teamSpirit, zsScale);
-			result.emplace_back(new EpisodeMetricReward(name, reward, weight), weight);
+			result.emplace_back(new EpisodeMetricReward(name, reward, effectiveWeight), effectiveWeight);
 		};
-		auto addNative = [&](const char* name, Reward* reward, float weight) {
-			if (weight <= 0.f) {
+		auto addNative = [&](const char* name, Reward* reward, float baseWeight, bool isGoalConcede = false) {
+			if (baseWeight <= 0.f) {
 				delete reward;
 				return;
 			}
-			result.emplace_back(new EpisodeMetricReward(name, reward, weight), weight);
+			const float effectiveWeight = isGoalConcede ? baseWeight : (baseWeight * nonGoalMult);
+			result.emplace_back(new EpisodeMetricReward(name, reward, effectiveWeight), effectiveWeight);
 		};
 
 		// Uniform zero-sum (opponentScale = 0.8) for every non-native reward.
@@ -171,10 +179,10 @@ namespace {
 		addZeroSum("GoalSpeed", new GoalSpeedReward(), w.goalSpeed);
 
 		// Native +scale / -0.8*scale rewards (not double-wrapped in ZeroSumReward).
-		addNative("AerialGoalBonus", new AerialGoalBonusReward(w.concedeScale), w.aerialGoalBonus);
-		addNative("GoalAndConcede", new GoalReward(w.concedeScale), w.goalWeight);
+		addNative("AerialGoalBonus", new AerialGoalBonusReward(w.concedeScale), w.aerialGoalBonus, false);
+		addNative("GoalAndConcede", new GoalReward(w.concedeScale), w.goalWeight, true);
 		if (kickoffOnlyCtx)
-			addNative("KickoffOnlyGoal", new KickoffOnlyGoalReward(kickoffOnlyCtx, w.concedeScale), w.goalWeight > 0.f ? w.goalWeight : 30.f);
+			addNative("KickoffOnlyGoal", new KickoffOnlyGoalReward(kickoffOnlyCtx, w.concedeScale), w.goalWeight > 0.f ? w.goalWeight : 30.f, false);
 		return result;
 	}
 
@@ -199,13 +207,14 @@ namespace {
 				{ new WallAirDribbleState(), 12.5f }
 			});
 		case 3:
+		case 4:
 			return new CombinedState({
 				{ random(), 50.f },
 				{ new AerialShotState(), 25.f },
 				{ new WallAirDribbleState(), 25.f }
 			});
 		default:
-			throw std::invalid_argument("Phase must be between 1 and 3");
+			throw std::invalid_argument("Phase must be between 1 and 4");
 		}
 	}
 
@@ -224,6 +233,8 @@ namespace {
 				state.hasEma = j["has_ema"].get<bool>();
 			if (j.contains("last_phase"))
 				state.lastPhase = j["last_phase"].get<int>();
+			if (j.contains("p4_stage"))
+				state.p4Stage = std::clamp(j["p4_stage"].get<int>(), 0, 3);
 		} catch (const std::exception& e) {
 			RG_LOG("Could not load entropy controller state from " << path.string() << ": " << e.what());
 		}
@@ -240,7 +251,8 @@ namespace {
 				{ "current_scale", state.currentScale },
 				{ "ema_entropy", state.emaEntropy },
 				{ "has_ema", state.hasEma },
-				{ "last_phase", state.lastPhase }
+				{ "last_phase", state.lastPhase },
+				{ "p4_stage", state.p4Stage }
 			};
 			{
 				std::ofstream output(tmpPath, std::ios::trunc);
@@ -373,7 +385,32 @@ namespace {
 			zs->SetTeamSpirit(value);
 	}
 
-	void InitArenaMetricCache(Learner* learner) {
+	void InitArenaMetricCache(Learner* learner, int activePhase) {
+		const auto baseW = Carnage::Training::GetPhaseRewardWeights(activePhase);
+		auto baseWeightFor = [&](const std::string& name) -> float {
+			if (name == "InAir") return baseW.inAir;
+			if (name == "FaceBall") return baseW.faceBall;
+			if (name == "SpeedTowardBall") return baseW.speedTowardBall;
+			if (name == "AnyTouch") return baseW.anyTouch;
+			if (name == "TouchCooldown") return baseW.touchCooldown;
+			if (name == "TouchCooldownStrength") return baseW.touchCooldownStrength;
+			if (name == "TouchAccel") return baseW.touchAccel;
+			if (name == "StrongTouch") return baseW.strongTouch;
+			if (name == "BallToGoal") return baseW.ballToGoal;
+			if (name == "AirTouch") return baseW.airTouch;
+			if (name == "AerialChase") return baseW.aerialChase;
+			if (name == "WaveDash") return baseW.waveDash;
+			if (name == "WallWaveDash") return baseW.wallWaveDash;
+			if (name == "SpeedFlip") return baseW.speedFlip;
+			if (name == "BoostPickup") return baseW.boostPickup;
+			if (name == "SaveBoost") return baseW.saveBoost;
+			if (name == "DemoBump") return baseW.demoBump;
+			if (name == "GoalSpeed") return baseW.goalSpeed;
+			if (name == "AerialGoalBonus") return baseW.aerialGoalBonus;
+			if (name == "GoalAndConcede") return baseW.goalWeight;
+			return -1.f;
+		};
+
 		const size_t numArenas = learner->envSet->arenas.size();
 		runtime.arenaMetrics.assign(numArenas, {});
 		runtime.pendingArenaRecords.assign(numArenas, {});
@@ -382,7 +419,8 @@ namespace {
 			auto& dst = runtime.arenaMetrics[i];
 			const auto& rewVec = learner->envSet->rewards[i];
 			dst.reserve(rewVec.size());
-			for (const auto& weighted : rewVec) {
+			for (size_t j = 0; j < rewVec.size(); j++) {
+				const auto& weighted = rewVec[j];
 				auto* metric = dynamic_cast<EpisodeMetricReward*>(weighted.reward);
 				if (metric) {
 					if (auto* zs = dynamic_cast<ZeroSumReward*>(metric->Child()))
@@ -396,9 +434,31 @@ namespace {
 				cached.name = metric->GetName();
 				cached.firePrefix = "FirePercent/" + cached.name;
 				cached.metric = metric;
+				cached.rewardIndex = j;
+				const float mappedBase = baseWeightFor(cached.name);
+				cached.baseWeight = (mappedBase >= 0.f) ? mappedBase : weighted.weight;
+				cached.isGoalConcede = (cached.name == "GoalAndConcede");
 				dst.push_back(std::move(cached));
 			}
 			runtime.pendingArenaRecords[i].episodeStats.reserve(dst.size());
+		}
+	}
+
+	void ApplyPhase4RewardRamp(Learner* learner, uint64_t totalTs) {
+		const float nonGoalMult = Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs);
+		const size_t numArenas = std::min(learner->envSet->rewards.size(), runtime.arenaMetrics.size());
+		for (size_t i = 0; i < numArenas; i++) {
+			auto& rewVec = learner->envSet->rewards[i];
+			for (const auto& item : runtime.arenaMetrics[i]) {
+				if (item.rewardIndex >= rewVec.size())
+					continue;
+				const float newWeight = item.isGoalConcede
+					? item.baseWeight
+					: (item.baseWeight * nonGoalMult);
+				rewVec[item.rewardIndex].weight = newWeight;
+				if (item.metric)
+					item.metric->SetWeight(newWeight);
+			}
 		}
 	}
 
@@ -604,7 +664,7 @@ int main(int argc, char* argv[]) {
 	}
 
 	if (!Carnage::Training::IsEnabledPhase(phase) || numGames <= 0 || rewardMetricsInterval <= 0) {
-		RG_LOG("--phase must be between 1 and 3; --games and --reward-metrics-interval must be positive");
+		RG_LOG("--phase must be between 1 and 4; --games and --reward-metrics-interval must be positive");
 		return EXIT_FAILURE;
 	}
 	if (deviceStr != "cpu" && deviceStr != "cuda" && deviceStr != "auto") {
@@ -741,6 +801,8 @@ int main(int argc, char* argv[]) {
 			RG_LOG("State setter: 75% RandomState / 12.5% AerialShot / 12.5% WallAirDribble");
 		} else if (activePhase == 3) {
 			RG_LOG("State setter: 50% RandomState / 25% AerialShot / 25% WallAirDribble");
+		} else if (activePhase == 4) {
+			RG_LOG("State setter: 50% RandomState / 25% AerialShot / 25% WallAirDribble (GCO ramp 10B->11B)");
 		}
 
 		const uint64_t stageStartTimesteps = runtime.countedTimesteps;
@@ -841,7 +903,7 @@ int main(int argc, char* argv[]) {
 		runtime.hasPolicyTempOverride = policyTempOverride.has_value();
 		config.ppo.policyTemperature = policyTempOverride.value_or(1.0f);
 		config.ppo.clipRange = Carnage::Training::kPPOClipRange;
-		config.ppo.gaeGamma = phaseSettings.gamma;
+		config.ppo.gaeGamma = Carnage::Training::ScheduledGamma(activePhase, stageStartTimesteps);
 		config.ppo.gaeLambda = Carnage::Training::kGAELambda;
 		config.ppo.policyLR = policyLROverride > 0 ? policyLROverride : phaseSettings.policyLR;
 		config.ppo.criticLR = policyLROverride > 0 ? policyLROverride : phaseSettings.criticLR;
@@ -867,7 +929,7 @@ int main(int argc, char* argv[]) {
 		}
 
 		Learner learner(envCreateFunc, config);
-		InitArenaMetricCache(&learner);
+		InitArenaMetricCache(&learner, activePhase);
 		learner.SetFusedStepHooks(RecordArenaStepHook, FusedStepCallback);
 		learner.SetBeforeIterCallback([activePhase](Learner* activeLearner, uint64_t totalTs, Report& report) {
 			const float targetTeamSpirit = runtime.hasTeamSpiritOverride
@@ -875,8 +937,23 @@ int main(int argc, char* argv[]) {
 				: Carnage::Training::GetPhaseHyperparameters(activePhase).teamSpirit;
 			UpdateTeamSpirit(targetTeamSpirit);
 			report["Training/TeamSpirit"] = targetTeamSpirit;
+
+			if (activeLearner) {
+				const float targetGamma = Carnage::Training::ScheduledGamma(activePhase, totalTs);
+				activeLearner->config.ppo.gaeGamma = targetGamma;
+				report["Training/Gamma"] = targetGamma;
+
+				if (activePhase == 4) {
+					const float nonGoalMult = Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs);
+					ApplyPhase4RewardRamp(activeLearner, totalTs);
+					report["Training/NonGoalRewardScale"] = nonGoalMult;
+					report["Training/P4EntropyStage"] = static_cast<float>(runtime.entropyController.p4Stage);
+				}
+			}
+
 			if (!runtime.hasEntropyScaleOverride && activeLearner) {
 				const float prevScale = runtime.entropyController.currentScale;
+				const int prevP4Stage = runtime.entropyController.p4Stage;
 				const float targetEntropyScale = Carnage::Training::StepEntropyController(
 					runtime.entropyController,
 					activePhase,
@@ -885,13 +962,22 @@ int main(int argc, char* argv[]) {
 				);
 				activeLearner->SetEntropyScale(targetEntropyScale);
 				const float targetH = Carnage::Training::ScheduledTargetEntropy(activePhase, totalTs);
-				if (targetH >= 0.f && (targetEntropyScale != prevScale || (++runtime.entropyLogCounter % 10ULL == 0ULL))) {
-					RG_LOG("EntropyCtrl | phase=" << activePhase
-						<< " H_target=" << targetH
-						<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
-						<< " entropyScale=" << targetEntropyScale);
+				if ((activePhase == 4 || targetH >= 0.f)
+					&& (targetEntropyScale != prevScale || prevP4Stage != runtime.entropyController.p4Stage || (++runtime.entropyLogCounter % 10ULL == 0ULL))) {
+					if (activePhase == 4) {
+						RG_LOG("EntropyCtrl | phase=4 p4Stage=" << runtime.entropyController.p4Stage
+							<< " gamma=" << activeLearner->config.ppo.gaeGamma
+							<< " nonGoalScale=" << Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs)
+							<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
+							<< " entropyScale=" << targetEntropyScale);
+					} else {
+						RG_LOG("EntropyCtrl | phase=" << activePhase
+							<< " H_target=" << targetH
+							<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
+							<< " entropyScale=" << targetEntropyScale);
+					}
 				}
-				if (targetEntropyScale != prevScale)
+				if (targetEntropyScale != prevScale || prevP4Stage != runtime.entropyController.p4Stage)
 					SaveEntropyControllerState(runtime.entropyStatePath, runtime.entropyController);
 			}
 		});

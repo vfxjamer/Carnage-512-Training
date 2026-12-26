@@ -10,18 +10,24 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
 - **No hardcoded credentials:** `kDefaultWandbApiKey` is empty; pass `--wandb-key` or set `WANDB_API_KEY`.
 - **Clean W&B defaults:** project `Carnage-512-Training`, run name/ID `Carnage-512-GCO`.
 
-## Enabled phase settings (1v1, P1–P3)
+## Enabled phase settings (1v1, P1–P4)
 
 | Phase | Timesteps | Batch / Iter | Minibatch | Epochs | LR (policy & critic) | Gamma | Old version chance |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 (Touch) | 0 → 100M | 50,000 | 25,000 | 2 | `2e-4` | `0.990` | `0.00` |
 | 2 (Score & Defend) | 100M → 1B | 75,000 | 25,000 | 2 | `1.5e-4` | `0.990` | `0.00` |
-| 3 (Plat-Diamond Mechs) | 1B → 11B | 100,000 | 25,000 | 2 | `1e-4` | `0.993` | `0.15` |
+| 3 (Plat-Diamond Mechs) | 1B → 10B | 100,000 | 25,000 | 2 | `1e-4` | `0.993` | `0.15` |
+| 4 (GCO Transition & Pure GCO) | 10B → 11B (ramp), 11B+ (steady) | 100,000 | 25,000 | 2 | `1e-4` | `0.990 → 0.999` | `0.15` |
 
 - `DefaultObsPadded(3)` (165 obs), `CarnageAction` (108 actions), tick skip `8`, action delay `7`.
 - Zero-sum opponent scale `0.8`, concede scale `-0.8`, aerial goal bonus `40%` of goal weight (height-scaled).
+- **Phase 4 (`10B → 11B`):**
+  - All non-`GoalAndConcede` rewards (including `AerialGoalBonus`, `GoalSpeed`, touches, boost, aerials, wavedashes, speedflip, demos) linearly strip from `1.0×` at `10B` down to `0.0×` at `11B+`, leaving **only `GoalAndConcede`**.
+  - `gaeGamma` ramps linearly live from `0.990` at `10B` to `0.999` at `11B+`.
+  - **Entropy controller** (hard cap `0.65` with brake): stage `0` decays to `0.45` → stage `1` slowly bumps to `0.60` → stage `2` decays to `0.40` → stage `3` holds inside `[0.40, 0.50]` indefinitely (`p4_stage` persisted in `entropy_controller.json`).
 - P1 uses fixed `entropyScale = 0.010`; P2 & P3 use the closed-loop entropy target controller decaying linearly from `0.60` → `0.45`.
-- Terminals: `NoTouchCondition(10)` + `GoalScoreCondition()` (ready for GCO experiments).
+- Terminals: `NoTouchCondition(10)` + `GoalScoreCondition()`.
+- Training is open-ended past `11B` unless `--max-steps` is specified.
 
 ## Build on Windows
 
