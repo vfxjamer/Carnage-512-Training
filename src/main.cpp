@@ -909,8 +909,9 @@ int main(int argc, char* argv[]) {
 		config.ppo.clipRange = Carnage::Training::kPPOClipRange;
 		config.ppo.gaeGamma = Carnage::Training::ScheduledGamma(activePhase, stageStartTimesteps);
 		config.ppo.gaeLambda = Carnage::Training::kGAELambda;
-		config.ppo.policyLR = policyLROverride > 0 ? policyLROverride : phaseSettings.policyLR;
-		config.ppo.criticLR = policyLROverride > 0 ? policyLROverride : phaseSettings.criticLR;
+		const float initialScheduledLR = Carnage::Training::ScheduledLR(activePhase, stageStartTimesteps);
+		config.ppo.policyLR = policyLROverride > 0 ? policyLROverride : initialScheduledLR;
+		config.ppo.criticLR = policyLROverride > 0 ? policyLROverride : initialScheduledLR;
 		runtime.hasPolicyLROverride = (policyLROverride > 0);
 		config.ppo.sharedHead = {};
 		config.ppo.useHalfPrecision = precisionAmpOverride.value_or(deviceStr != "cpu");
@@ -947,6 +948,12 @@ int main(int argc, char* argv[]) {
 				activeLearner->config.ppo.gaeGamma = targetGamma;
 				report["Training/Gamma"] = targetGamma;
 
+				if (!runtime.hasPolicyLROverride) {
+					const float targetLR = Carnage::Training::ScheduledLR(activePhase, totalTs);
+					activeLearner->SetLearningRates(targetLR, targetLR);
+				}
+				report["Training/LR"] = activeLearner->config.ppo.policyLR;
+
 				if (activePhase == 4) {
 					const float nonGoalMult = Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs);
 					ApplyPhase4RewardRamp(activeLearner, totalTs);
@@ -971,6 +978,7 @@ int main(int argc, char* argv[]) {
 					if (activePhase == 4) {
 						RG_LOG("EntropyCtrl | phase=4 p4Stage=" << runtime.entropyController.p4Stage
 							<< " gamma=" << activeLearner->config.ppo.gaeGamma
+							<< " lr=" << activeLearner->config.ppo.policyLR
 							<< " nonGoalScale=" << Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs)
 							<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
 							<< " entropyScale=" << targetEntropyScale);

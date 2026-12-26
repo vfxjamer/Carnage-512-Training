@@ -71,8 +71,8 @@ int main() {
 	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 10'000'000'000ULL);
 
 	const auto p4 = GetPhaseHyperparameters(4);
-	CHECK(p4.lr == 1e-4f && std::abs(p4.gamma - 0.990f) < 1e-6f);
-	CHECK(p4.timestepsPerIteration == 100'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
+	CHECK(std::abs(p4.lr - 0.8e-4f) < 1e-7f && std::abs(p4.gamma - 0.990f) < 1e-6f);
+	CHECK(p4.timestepsPerIteration == 600'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
 	// Verify P1-P3 reward weights.
@@ -161,6 +161,14 @@ int main() {
 	CHECK(std::abs(ScheduledGamma(4, p4Mid) - 0.9945f) < 1e-5f);
 	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps) - 0.999f) < 1e-6f);
 	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.999f) < 1e-6f);
+
+	// Verify Phase 4 LR linear decay (0.8e-4 -> 0.5e-4 from 10B to 40B, then hold at 0.5e-4).
+	const std::uint64_t p4LrMid = kPhase3EndTimesteps + (kPhase4LRDecayEndTimesteps - kPhase3EndTimesteps) / 2ULL; // 25B
+	CHECK(std::abs(ScheduledLR(3, kPhase3EndTimesteps - 1) - 1e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(4, kPhase3EndTimesteps) - 0.8e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(4, p4LrMid) - 0.65e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps) - 0.5e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps + 20'000'000'000ULL) - 0.5e-4f) < 1e-7f);
 
 	// Verify Phase 4 4-stage entropy controller (hard cap 0.65: decay->0.45, slow bump->0.60, decay->0.40, hold [0.40, 0.50]).
 	{
