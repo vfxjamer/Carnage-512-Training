@@ -8,7 +8,7 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
 - **50M-only checkpoints:** `LearnerConfig::saveOnlyOnInterval = true`, `tsPerSave = 50,000,000`, and `checkpointsToKeep = -1`. Checkpoints are written **only** when crossing a 50M-timestep boundary (no ad-hoc save folders on stop, quit, or phase exit).
 - **No replay bloat:** unused `rlgym_play/replay_chunks/` (587 MB) excluded from this repository.
 - **No hardcoded credentials:** `kDefaultWandbApiKey` is empty; pass `--wandb-key` or set `WANDB_API_KEY`.
-- **Clean W&B defaults:** project `Carnage-512-Training`, run name/ID `Carnage-512-GCO`.
+- **Clean W&B defaults:** project `Carnage-512-Training`, run name/ID `test_512`.
 
 ## Enabled phase settings (1v1, P1–P4)
 

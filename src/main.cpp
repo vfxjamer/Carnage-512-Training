@@ -39,7 +39,7 @@ using namespace RLGC;
 namespace {
 	// Optional W&B API key slot for private builds (leave empty on public remotes).
 	constexpr const char* kDefaultWandbApiKey = "";
-	constexpr const char* kDefaultWandbRunID = "Carnage-512-GCO";
+	constexpr const char* kDefaultWandbRunID = "test_512";
 
 	std::vector<int> ParseLayerSizes(const std::string& spec) {
 		std::vector<int> layers;
@@ -569,7 +569,7 @@ int main(int argc, char* argv[]) {
 	bool disableWandb = false;
 	bool writeCsvMetrics = false;
 	std::string wandbProject = "Carnage-512-Training";
-	std::string wandbRunName = "Carnage-512-GCO";
+	std::string wandbRunName = "test_512";
 	std::string wandbRunID;
 	std::string wandbApiKey;
 	std::optional<std::vector<int>> hiddenLayersOverride;
