@@ -163,7 +163,7 @@ namespace Carnage::Training {
 		w.strongTouch = 4.0f;
 		w.speedTowardBall = 1.0f;
 		w.faceBall = 0.25f;
-		w.inAir = 0.15f;
+		w.inAir = 0.099f;
 		w.ballToGoal = 3.0f;
 		w.boostPickup = 2.5f;
 		w.airTouch = 5.0f;
@@ -179,7 +179,7 @@ namespace Carnage::Training {
 			w.anyTouch = 50.0f;
 			w.speedTowardBall = 5.0f;
 			w.faceBall = 1.0f;
-			w.inAir = 0.15f;
+			w.inAir = 0.099f;
 			break;
 		case 2: // Pure GCO (100M -> 1B)
 			w.goalWeight = 30.0f;

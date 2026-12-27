@@ -22,8 +22,8 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
 
 - `DefaultObsPadded(3)` (165 obs), `CarnageAction` (108 actions), tick skip `8`, action delay `7`.
 - **Warmup → Pure GCO:**
-  - **P1 (`0 → 50M`):** `13.4M` bot touch warmup (`AnyTouch=50`, `SpeedTowardBall=5`, `FaceBall=1`, `InAir=0.15`).
-  - **P1.5 (`50M → 100M`):** P1 hyperparameters + exact `13.4M` bot P2 rewards (`TouchCooldown=2`, `TouchAccel=6`, `StrongTouch=4`, `SpeedTowardBall=1`, `FaceBall=0.25`, `InAir=0.15`, `BallToGoal=3`, `BoostPickup=2.5`, `AirTouch=5`, `GoalAndConcede=30`, `concedeScale=-0.8`).
+  - **P1 (`0 → 50M`):** `13.4M` bot touch warmup (`AnyTouch=50`, `SpeedTowardBall=5`, `FaceBall=1`, `InAir=0.099`).
+  - **P1.5 (`50M → 100M`):** P1 hyperparameters + exact `13.4M` bot P2 rewards with `InAir=0.099` (`TouchCooldown=2`, `TouchAccel=6`, `StrongTouch=4`, `SpeedTowardBall=1`, `FaceBall=0.25`, `InAir=0.099`, `BallToGoal=3`, `BoostPickup=2.5`, `AirTouch=5`, `GoalAndConcede=30`, `concedeScale=-0.8`).
   - **P2–P4 (`100M+`):** pure GCO — only `GoalAndConcede` (`GoalReward(-0.8)`) active (`30.0` in P2, `40.0` in P3–P4).
 - **State setter across P1–P4:** `50% KickoffState` / `50% RandomState(true, true, false)`.
 - **Continuous Entropy Controller across P1–P4** (never resets on phase transitions; hard cap `0.65` with brake; `p4_stage` persisted in `entropy_controller.json`):

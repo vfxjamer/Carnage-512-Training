@@ -79,11 +79,11 @@ int main() {
 
 	// Verify P1 (0->50M) touch warmup, P1.5 (50M->100M) exact 13.4M P2 rewards, and P2-P4 pure GCO.
 	const auto r1 = GetStageRewardWeights(1, 0);
-	CHECK(r1.anyTouch == 50.0f && r1.speedTowardBall == 5.0f && r1.faceBall == 1.0f && r1.inAir == 0.15f && r1.goalWeight == 0.f);
+	CHECK(r1.anyTouch == 50.0f && r1.speedTowardBall == 5.0f && r1.faceBall == 1.0f && std::abs(r1.inAir - 0.099f) < 1e-6f && r1.goalWeight == 0.f);
 
 	const auto r15 = GetStageRewardWeights(1, kPhase1EndTimesteps);
 	CHECK(r15.anyTouch == 0.f && r15.touchCooldown == 2.0f && r15.touchAccel == 6.0f && r15.strongTouch == 4.0f);
-	CHECK(r15.speedTowardBall == 1.0f && r15.faceBall == 0.25f && r15.inAir == 0.15f);
+	CHECK(r15.speedTowardBall == 1.0f && r15.faceBall == 0.25f && std::abs(r15.inAir - 0.099f) < 1e-6f);
 	CHECK(r15.ballToGoal == 3.0f && r15.boostPickup == 2.5f && r15.airTouch == 5.0f);
 	CHECK(r15.goalWeight == 30.0f && std::abs(r15.concedeScale - (-0.8f)) < 1e-6f);
 	CHECK(r15.touchCooldownStrength == 0.f && r15.saveBoost == 0.f && r15.waveDash == 0.f && r15.aerialGoalBonus == 0.f);
