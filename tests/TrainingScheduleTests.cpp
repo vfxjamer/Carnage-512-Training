@@ -59,6 +59,8 @@ int main() {
 	CHECK(p1.lr == 2e-4f && p1.gamma == 0.990f && std::abs(p1.entropyScale - 0.010f) < 1e-6f);
 	CHECK(p1.timestepsPerIteration == 100'000 && p1.miniBatchSize == 25'000 && p1.oldVersionChance == 0.f);
 	CHECK(p1.startTimesteps == 0ULL && p1.endTimesteps == 100'000'000ULL);
+	CHECK(kPhase1EndTimesteps == 50'000'000ULL && kPhase15EndTimesteps == 100'000'000ULL);
+	CHECK(!IsPhase15(0) && !IsPhase15(kPhase1EndTimesteps - 1) && IsPhase15(kPhase1EndTimesteps) && IsPhase15(kPhase15EndTimesteps - 1) && !IsPhase15(kPhase15EndTimesteps));
 
 	const auto p2 = GetPhaseHyperparameters(2);
 	CHECK(std::abs(p2.lr - 1e-4f) < 1e-7f && std::abs(p2.gamma - 0.993f) < 1e-6f);
@@ -75,8 +77,18 @@ int main() {
 	CHECK(p4.timestepsPerIteration == 1'000'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
-	// Verify P1-P4 are pure GCO (GoalAndConcede only; all other rewards removed).
-	for (int p = 1; p <= 4; p++) {
+	// Verify P1 (0->50M) touch warmup, P1.5 (50M->100M) exact 13.4M P2 rewards, and P2-P4 pure GCO.
+	const auto r1 = GetStageRewardWeights(1, 0);
+	CHECK(r1.anyTouch == 50.0f && r1.speedTowardBall == 5.0f && r1.faceBall == 1.0f && r1.inAir == 0.15f && r1.goalWeight == 0.f);
+
+	const auto r15 = GetStageRewardWeights(1, kPhase1EndTimesteps);
+	CHECK(r15.anyTouch == 0.f && r15.touchCooldown == 2.0f && r15.touchAccel == 6.0f && r15.strongTouch == 4.0f);
+	CHECK(r15.speedTowardBall == 1.0f && r15.faceBall == 0.25f && r15.inAir == 0.15f);
+	CHECK(r15.ballToGoal == 3.0f && r15.boostPickup == 2.5f && r15.airTouch == 5.0f);
+	CHECK(r15.goalWeight == 30.0f && std::abs(r15.concedeScale - (-0.8f)) < 1e-6f);
+	CHECK(r15.touchCooldownStrength == 0.f && r15.saveBoost == 0.f && r15.waveDash == 0.f && r15.aerialGoalBonus == 0.f);
+
+	for (int p = 2; p <= 4; p++) {
 		const auto r = GetPhaseRewardWeights(p);
 		CHECK(r.inAir == 0.f && r.faceBall == 0.f && r.speedTowardBall == 0.f);
 		CHECK(r.anyTouch == 0.f && r.touchCooldown == 0.f && r.touchCooldownStrength == 0.f);
@@ -90,9 +102,9 @@ int main() {
 
 	// Verify ScheduledTargetEntropy curve (P1 off, P2 0.60 -> 0.45, P3 0.60 -> 0.45).
 	CHECK(ScheduledTargetEntropy(1, 0) < 0.f);
-	CHECK(ScheduledTargetEntropy(1, kPhase1EndTimesteps - 1) < 0.f);
-	CHECK(std::abs(ScheduledTargetEntropy(2, kPhase1EndTimesteps) - 0.60f) < 1e-6f);
-	const std::uint64_t p2Mid = kPhase1EndTimesteps + (kPhase2EndTimesteps - kPhase1EndTimesteps) / 2ULL;
+	CHECK(ScheduledTargetEntropy(1, kPhase15EndTimesteps - 1) < 0.f);
+	CHECK(std::abs(ScheduledTargetEntropy(2, kPhase15EndTimesteps) - 0.60f) < 1e-6f);
+	const std::uint64_t p2Mid = kPhase15EndTimesteps + (kPhase2EndTimesteps - kPhase15EndTimesteps) / 2ULL;
 	CHECK(std::abs(ScheduledTargetEntropy(2, p2Mid) - 0.525f) < 1e-5f);
 	CHECK(std::abs(ScheduledTargetEntropy(2, kPhase2EndTimesteps) - 0.45f) < 1e-6f);
 	CHECK(std::abs(ScheduledTargetEntropy(3, kPhase2EndTimesteps) - 0.60f) < 1e-6f);
@@ -174,21 +186,25 @@ int main() {
 	CHECK(std::abs(ScheduledLR(4, kPhase3EndTimesteps) - 0.5e-4f) < 1e-7f);
 	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps + 20'000'000'000ULL) - 0.5e-4f) < 1e-7f);
 
-	// Phase boundaries and auto-phase advancement (P1-P4).
+	// Phase boundaries and auto-phase advancement (P1 0->50M, P1.5 50M->100M, P2->P4).
 	CHECK(PhaseAtTimesteps(0) == 1);
 	CHECK(PhaseAtTimesteps(kPhase1EndTimesteps - 1) == 1);
-	CHECK(PhaseAtTimesteps(kPhase1EndTimesteps) == 2);
+	CHECK(PhaseAtTimesteps(kPhase1EndTimesteps) == 1);
+	CHECK(PhaseAtTimesteps(kPhase15EndTimesteps - 1) == 1);
+	CHECK(PhaseAtTimesteps(kPhase15EndTimesteps) == 2);
 	CHECK(PhaseAtTimesteps(kPhase2EndTimesteps - 1) == 2);
 	CHECK(PhaseAtTimesteps(kPhase2EndTimesteps) == 3);
 	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps - 1) == 3);
 	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps) == 4);
 	CHECK(PhaseAtTimesteps(kPhase3EndTimesteps + 50'000'000'000ULL) == 4);
 
-	CHECK(EffectivePhaseAt(1, kPhase1EndTimesteps, true) == 2);
-	CHECK(EffectivePhaseAt(3, kPhase1EndTimesteps, true) == 3);
+	CHECK(EffectivePhaseAt(1, kPhase15EndTimesteps, true) == 2);
+	CHECK(EffectivePhaseAt(3, kPhase15EndTimesteps, true) == 3);
 	CHECK(EffectivePhaseAt(3, kPhase3EndTimesteps, true) == 4);
-	CHECK(EffectivePhaseAt(1, kPhase1EndTimesteps, false) == 1);
-	CHECK(PhaseRunLimitTimesteps(1, kCurrentRunTimesteps, true) == kPhase1EndTimesteps);
+	CHECK(EffectivePhaseAt(1, kPhase15EndTimesteps, false) == 1);
+	CHECK(StageRunLimitTimesteps(1, 0, kCurrentRunTimesteps, true) == kPhase1EndTimesteps);
+	CHECK(StageRunLimitTimesteps(1, kPhase1EndTimesteps, kCurrentRunTimesteps, true) == kPhase15EndTimesteps);
+	CHECK(PhaseRunLimitTimesteps(1, kCurrentRunTimesteps, true) == kPhase15EndTimesteps);
 	CHECK(PhaseRunLimitTimesteps(2, 500'000'000ULL, true) == 500'000'000ULL);
 	CHECK(PhaseRunLimitTimesteps(1, kCurrentRunTimesteps, false) == kCurrentRunTimesteps);
 	CHECK(PhaseRunLimitTimesteps(3, kCurrentRunTimesteps, true) == kPhase3EndTimesteps);

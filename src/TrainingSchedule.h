@@ -15,10 +15,11 @@ namespace Carnage::Training {
 	inline constexpr int kMaxPhase = 4;
 
 	// P1-P4 cumulative step boundaries.
-	// P4 ramps non-GoalAndConcede rewards linearly 1.0 -> 0.0 and gamma 0.990 -> 0.999 from 10B to 11B,
-	// then stays in pure GCO indefinitely.
-	inline constexpr std::uint64_t kPhase1EndTimesteps = 100'000'000ULL;       // 100M
-	inline constexpr std::uint64_t kPhase2EndTimesteps = 1'000'000'000ULL;     // 1B
+	// P1 (0->50M): 13.4M touch warmup; P1.5 (50M->100M): 13.4M P2 rewards with P1 hyperparams.
+	// P2-P4 (100M+): pure GCO (GoalAndConcede only).
+	inline constexpr std::uint64_t kPhase1EndTimesteps = 50'000'000ULL;           // 50M (P1 -> P1.5)
+	inline constexpr std::uint64_t kPhase15EndTimesteps = 100'000'000ULL;         // 100M (P1.5 -> P2 GCO)
+	inline constexpr std::uint64_t kPhase2EndTimesteps = 1'000'000'000ULL;        // 1B
 	inline constexpr std::uint64_t kPhase3EndTimesteps = 10'000'000'000ULL;       // 10B
 	inline constexpr std::uint64_t kPhase4RampEndTimesteps = 11'000'000'000ULL;   // 11B
 	inline constexpr std::uint64_t kPhase4LRDecayEndTimesteps = 40'000'000'000ULL;// 40B (gamma -> 0.999)
@@ -128,9 +129,13 @@ namespace Carnage::Training {
 		return -1;
 	}
 
-	constexpr const char* PhaseDisplayName(int phase) {
+	constexpr bool IsPhase15(std::uint64_t totalTimesteps) {
+		return totalTimesteps >= kPhase1EndTimesteps && totalTimesteps < kPhase15EndTimesteps;
+	}
+
+	constexpr const char* PhaseDisplayName(int phase, std::uint64_t totalTimesteps = 0) {
 		switch (phase) {
-		case 1: return "1 (GCO)";
+		case 1: return IsPhase15(totalTimesteps) ? "1.5 (Score & Defend)" : "1 (Touch)";
 		case 2: return "2 (GCO)";
 		case 3: return "3 (GCO)";
 		case 4: return "4 (GCO)";
@@ -140,30 +145,59 @@ namespace Carnage::Training {
 
 	constexpr PhaseHyperparameters GetPhaseHyperparameters(int phase) {
 		switch (phase) {
-		case 1: return { 0ULL, kPhase1EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
-		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 200'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
+		// Covers both P1 (0->50M) and P1.5 (50M->100M) with identical P1 hyperparameters.
+		case 1: return { 0ULL, kPhase15EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
+		case 2: return { kPhase15EndTimesteps, kPhase2EndTimesteps, 200'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
 		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 400'000, kPPOMiniBatchSize, kPPOEpochs, 0.8e-4f, 0.995f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		case 4: return { kPhase3EndTimesteps, kPhase4RampEndTimesteps, kPhase4BatchSize, kPPOMiniBatchSize, kPPOEpochs, kPhase4LREnd, kPhase4GammaStart, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		default: return {};
 		}
 	}
 
+	/// Exact Phase 2 reward weights from Carnage-Lite-Training (13.4M bot), used in P1.5 (50M -> 100M).
+	constexpr PhaseRewardWeights GetPhase15RewardWeights() {
+		PhaseRewardWeights w = {};
+		w.concedeScale = kConcedeScale;
+		w.touchCooldown = 2.0f;
+		w.touchAccel = 6.0f;
+		w.strongTouch = 4.0f;
+		w.speedTowardBall = 1.0f;
+		w.faceBall = 0.25f;
+		w.inAir = 0.15f;
+		w.ballToGoal = 3.0f;
+		w.boostPickup = 2.5f;
+		w.airTouch = 5.0f;
+		w.goalWeight = 30.0f;
+		return w;
+	}
+
 	constexpr PhaseRewardWeights GetPhaseRewardWeights(int phase) {
 		PhaseRewardWeights w = {};
 		w.concedeScale = kConcedeScale;
 		switch (phase) {
-		case 1:
-		case 2:
+		case 1: // Touch warmup (0 -> 50M, exact 13.4M P1 weights)
+			w.anyTouch = 50.0f;
+			w.speedTowardBall = 5.0f;
+			w.faceBall = 1.0f;
+			w.inAir = 0.15f;
+			break;
+		case 2: // Pure GCO (100M -> 1B)
 			w.goalWeight = 30.0f;
 			break;
-		case 3:
-		case 4:
+		case 3: // Pure GCO (1B -> 10B)
+		case 4: // Pure GCO (10B+)
 			w.goalWeight = 40.0f;
 			break;
 		default:
 			break;
 		}
 		return w;
+	}
+
+	constexpr PhaseRewardWeights GetStageRewardWeights(int phase, std::uint64_t totalTimesteps) {
+		if (phase == 1 && IsPhase15(totalTimesteps))
+			return GetPhase15RewardWeights();
+		return GetPhaseRewardWeights(phase);
 	}
 
 	/// Returns requestedTimesteps when positive, or 0 for open-ended training (no cap).
@@ -173,9 +207,9 @@ namespace Carnage::Training {
 		return static_cast<std::uint64_t>(requestedTimesteps);
 	}
 
-	/// Maps totalTimesteps to the corresponding 1v1 phase index in [1, 4].
+	/// Maps totalTimesteps to the corresponding 1v1 phase index in [1, 4] (1 covers P1 0->50M and P1.5 50M->100M).
 	constexpr int PhaseAtTimesteps(std::uint64_t totalTimesteps) {
-		if (totalTimesteps < kPhase1EndTimesteps) return 1;
+		if (totalTimesteps < kPhase15EndTimesteps) return 1;
 		if (totalTimesteps < kPhase2EndTimesteps) return 2;
 		if (totalTimesteps < kPhase3EndTimesteps) return 3;
 		return 4;
@@ -224,6 +258,21 @@ namespace Carnage::Training {
 		if (activePhase < kMaxPhase && (runMaxTimesteps == 0 || runMaxTimesteps > phaseEnd))
 			return phaseEnd;
 		return runMaxTimesteps;
+	}
+
+	/// Caps the active stage at its scheduled boundary (P1 stops at 50M to enter P1.5, P1.5 stops at 100M to enter P2).
+	constexpr std::uint64_t StageRunLimitTimesteps(
+		int activePhase,
+		std::uint64_t stageStartTimesteps,
+		std::uint64_t runMaxTimesteps,
+		bool autoPhase
+	) {
+		if (autoPhase && activePhase == 1 && stageStartTimesteps < kPhase1EndTimesteps) {
+			if (runMaxTimesteps == 0 || runMaxTimesteps > kPhase1EndTimesteps)
+				return kPhase1EndTimesteps;
+			return runMaxTimesteps;
+		}
+		return PhaseRunLimitTimesteps(activePhase, runMaxTimesteps, autoPhase);
 	}
 
 	constexpr bool IsNumericCheckpointName(std::string_view name) {

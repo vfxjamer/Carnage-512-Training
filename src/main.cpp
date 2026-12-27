@@ -135,7 +135,7 @@ namespace {
 		uint64_t stageStartTimesteps = 0
 	) {
 		std::vector<WeightedReward> result;
-		const auto w = Carnage::Training::GetPhaseRewardWeights(phase);
+		const auto w = Carnage::Training::GetStageRewardWeights(phase, stageStartTimesteps);
 		const float zsScale = Carnage::Training::kZeroSumOpponentScale;
 		const float nonGoalMult = (phase == 4)
 			? Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(stageStartTimesteps)
@@ -378,8 +378,8 @@ namespace {
 			zs->SetTeamSpirit(value);
 	}
 
-	void InitArenaMetricCache(Learner* learner, int activePhase) {
-		const auto baseW = Carnage::Training::GetPhaseRewardWeights(activePhase);
+	void InitArenaMetricCache(Learner* learner, int activePhase, uint64_t stageStartTimesteps) {
+		const auto baseW = Carnage::Training::GetStageRewardWeights(activePhase, stageStartTimesteps);
 		auto baseWeightFor = [&](const std::string& name) -> float {
 			if (name == "InAir") return baseW.inAir;
 			if (name == "FaceBall") return baseW.faceBall;
@@ -778,8 +778,9 @@ int main(int argc, char* argv[]) {
 			: phaseHyper.teamSpirit;
 		num1v1Arenas = computeNum1v1Arenas(activePhase);
 		num2v2Arenas = numGames - num1v1Arenas;
-		uint64_t stageMaxTimesteps = Carnage::Training::PhaseRunLimitTimesteps(
-			activePhase, runMaxTimesteps, autoPhase
+		const uint64_t stageStartTimesteps = runtime.countedTimesteps;
+		uint64_t stageMaxTimesteps = Carnage::Training::StageRunLimitTimesteps(
+			activePhase, stageStartTimesteps, runMaxTimesteps, autoPhase
 		);
 		if (mixedMode) {
 			RG_LOG("Mixed arena split: " << num1v1Arenas << " 1v1 / " << num2v2Arenas << " 2v2"
@@ -792,7 +793,6 @@ int main(int argc, char* argv[]) {
 			RG_LOG("State setter: 50% KickoffState / 50% RandomState(true, true, false)");
 		}
 
-		const uint64_t stageStartTimesteps = runtime.countedTimesteps;
 		const bool useLightArenas = (deviceStr == "cpu");
 		auto envCreateFunc = [activePhase, num1v1Arenas, activeTeamSpirit, forceKickoffOnly, stageStartTimesteps, useLightArenas](int arenaIdx) -> EnvCreateResult {
 			EnvCreateResult result = {};
@@ -913,7 +913,7 @@ int main(int argc, char* argv[]) {
 		}
 
 		Learner learner(envCreateFunc, config);
-		InitArenaMetricCache(&learner, activePhase);
+		InitArenaMetricCache(&learner, activePhase, stageStartTimesteps);
 		learner.SetFusedStepHooks(RecordArenaStepHook, FusedStepCallback);
 		learner.SetBeforeIterCallback([activePhase](Learner* activeLearner, uint64_t totalTs, Report& report) {
 			const float targetTeamSpirit = runtime.hasTeamSpiritOverride
@@ -968,7 +968,7 @@ int main(int argc, char* argv[]) {
 		UpdateTeamSpirit(activeTeamSpirit);
 		const uint64_t startIterations = learner.totalIterations;
 		const uint64_t parameterCount = learner.GetModelParameterCount();
-		RG_LOG("Phase " << Carnage::Training::PhaseDisplayName(activePhase)
+		RG_LOG("Phase " << Carnage::Training::PhaseDisplayName(activePhase, stageStartTimesteps)
 			<< " | Observation size: " << learner.obsSize
 			<< " | action count: " << learner.numActions);
 		RG_LOG("Policy + critic parameters: " << parameterCount
@@ -986,8 +986,8 @@ int main(int argc, char* argv[]) {
 			<< " | zeroSumWrappers: " << runtime.zeroSumRewards.size()
 			<< " | wandb: " << (config.sendMetrics && !config.renderMode ? config.metricsProjectName : "off"));
 		if (!config.skillTracker.enabled) {
-			RG_LOG("Checkpoint ELO: disabled in P" << activePhase << " (anchor ladder starts in P2 at "
-				<< Carnage::Training::kPhase1EndTimesteps << " steps, every "
+			RG_LOG("Checkpoint ELO: disabled in P" << Carnage::Training::PhaseDisplayName(activePhase, stageStartTimesteps) << " (anchor ladder starts in P2 at "
+				<< Carnage::Training::kPhase15EndTimesteps << " steps, every "
 				<< Carnage::Training::kEvalTimesteps << " steps).");
 		} else {
 			RG_LOG("Checkpoint ELO: every " << Carnage::Training::kEvalTimesteps << " timesteps; "
@@ -1005,7 +1005,7 @@ int main(int argc, char* argv[]) {
 		FlushRewardInterval(runtime.countedTimesteps);
 		runtime.rewardMetrics = {};
 		const bool canAdvanceStage = autoPhase
-			&& activePhase < Carnage::Training::kMaxPhase
+			&& (activePhase < Carnage::Training::kMaxPhase || stageMaxTimesteps < runMaxTimesteps)
 			&& stageMaxTimesteps > 0
 			&& (runMaxTimesteps == 0 || stageMaxTimesteps < runMaxTimesteps)
 			&& runtime.countedTimesteps >= stageMaxTimesteps
