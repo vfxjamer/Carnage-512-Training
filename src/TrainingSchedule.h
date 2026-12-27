@@ -55,7 +55,7 @@ namespace Carnage::Training {
 	inline constexpr float kEntropyControllerEmaDecay = 0.70f;
 
 	// Phase 4 (10B -> 11B GCO transition & steady state) batch, LR, gamma, and entropy controller bounds.
-	inline constexpr std::int64_t kPhase4BatchSize = 600'000;
+	inline constexpr std::int64_t kPhase4BatchSize = 1'000'000;
 	inline constexpr float kPhase4LRStart = 0.8e-4f;
 	inline constexpr float kPhase4LREnd = 0.5e-4f;
 	inline constexpr float kPhase4GammaStart = 0.990f;
@@ -140,9 +140,9 @@ namespace Carnage::Training {
 
 	constexpr PhaseHyperparameters GetPhaseHyperparameters(int phase) {
 		switch (phase) {
-		case 1: return { 0ULL, kPhase1EndTimesteps, 50'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
-		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 75'000, kPPOMiniBatchSize, kPPOEpochs, 1.5e-4f, 0.990f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
-		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
+		case 1: return { 0ULL, kPhase1EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
+		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 200'000, kPPOMiniBatchSize, kPPOEpochs, 1.5e-4f, 0.990f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
+		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 400'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		case 4: return { kPhase3EndTimesteps, kPhase4RampEndTimesteps, kPhase4BatchSize, kPPOMiniBatchSize, kPPOEpochs, kPhase4LRStart, kPhase4GammaStart, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		default: return {};
 		}

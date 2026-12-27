@@ -57,22 +57,22 @@ int main() {
 	// Verify P1-P3 hyperparameters.
 	const auto p1 = GetPhaseHyperparameters(1);
 	CHECK(p1.lr == 2e-4f && p1.gamma == 0.990f && std::abs(p1.entropyScale - 0.010f) < 1e-6f);
-	CHECK(p1.timestepsPerIteration == 50'000 && p1.miniBatchSize == 25'000 && p1.oldVersionChance == 0.f);
+	CHECK(p1.timestepsPerIteration == 100'000 && p1.miniBatchSize == 25'000 && p1.oldVersionChance == 0.f);
 	CHECK(p1.startTimesteps == 0ULL && p1.endTimesteps == 100'000'000ULL);
 
 	const auto p2 = GetPhaseHyperparameters(2);
 	CHECK(p2.lr == 1.5e-4f && p2.gamma == 0.990f);
-	CHECK(p2.timestepsPerIteration == 75'000 && p2.miniBatchSize == 25'000 && p2.oldVersionChance == 0.f);
+	CHECK(p2.timestepsPerIteration == 200'000 && p2.miniBatchSize == 25'000 && p2.oldVersionChance == 0.f);
 	CHECK(p2.startTimesteps == 100'000'000ULL && p2.endTimesteps == 1'000'000'000ULL);
 
 	const auto p3 = GetPhaseHyperparameters(3);
 	CHECK(p3.lr == 1e-4f && p3.gamma == 0.993f);
-	CHECK(p3.timestepsPerIteration == 100'000 && p3.miniBatchSize == 25'000 && p3.oldVersionChance == 0.15f);
+	CHECK(p3.timestepsPerIteration == 400'000 && p3.miniBatchSize == 25'000 && p3.oldVersionChance == 0.15f);
 	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 10'000'000'000ULL);
 
 	const auto p4 = GetPhaseHyperparameters(4);
 	CHECK(std::abs(p4.lr - 0.8e-4f) < 1e-7f && std::abs(p4.gamma - 0.990f) < 1e-6f);
-	CHECK(p4.timestepsPerIteration == 600'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
+	CHECK(p4.timestepsPerIteration == 1'000'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
 	// Verify P1-P4 are pure GCO (GoalAndConcede only; all other rewards removed).
