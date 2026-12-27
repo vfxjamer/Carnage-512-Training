@@ -1,0 +1,12 @@
+[package]
+name = "buta_ppo_bot"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+cmake = "0.1"
+
+[dependencies]
+rust_bridge = { path = ".." }
+rocketsim = "=0.3.3" # Pinned with the bridge, see ../Cargo.toml.
+rlbot-rocketsim = "0.2.1"
