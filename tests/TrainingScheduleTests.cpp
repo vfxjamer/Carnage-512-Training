@@ -61,17 +61,17 @@ int main() {
 	CHECK(p1.startTimesteps == 0ULL && p1.endTimesteps == 100'000'000ULL);
 
 	const auto p2 = GetPhaseHyperparameters(2);
-	CHECK(p2.lr == 1.5e-4f && p2.gamma == 0.990f);
+	CHECK(std::abs(p2.lr - 1e-4f) < 1e-7f && p2.gamma == 0.990f);
 	CHECK(p2.timestepsPerIteration == 200'000 && p2.miniBatchSize == 25'000 && p2.oldVersionChance == 0.f);
 	CHECK(p2.startTimesteps == 100'000'000ULL && p2.endTimesteps == 1'000'000'000ULL);
 
 	const auto p3 = GetPhaseHyperparameters(3);
-	CHECK(p3.lr == 1e-4f && p3.gamma == 0.993f);
+	CHECK(std::abs(p3.lr - 0.8e-4f) < 1e-7f && p3.gamma == 0.993f);
 	CHECK(p3.timestepsPerIteration == 400'000 && p3.miniBatchSize == 25'000 && p3.oldVersionChance == 0.15f);
 	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 10'000'000'000ULL);
 
 	const auto p4 = GetPhaseHyperparameters(4);
-	CHECK(std::abs(p4.lr - 0.8e-4f) < 1e-7f && std::abs(p4.gamma - 0.990f) < 1e-6f);
+	CHECK(std::abs(p4.lr - 0.5e-4f) < 1e-7f && std::abs(p4.gamma - 0.990f) < 1e-6f);
 	CHECK(p4.timestepsPerIteration == 1'000'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
@@ -164,12 +164,11 @@ int main() {
 	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps) - 0.999f) < 1e-6f);
 	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.999f) < 1e-6f);
 
-	// Verify Phase 4 LR linear decay (0.8e-4 -> 0.5e-4 from 10B to 40B, then hold at 0.5e-4).
-	const std::uint64_t p4LrMid = kPhase3EndTimesteps + (kPhase4LRDecayEndTimesteps - kPhase3EndTimesteps) / 2ULL; // 25B
-	CHECK(std::abs(ScheduledLR(3, kPhase3EndTimesteps - 1) - 1e-4f) < 1e-7f);
-	CHECK(std::abs(ScheduledLR(4, kPhase3EndTimesteps) - 0.8e-4f) < 1e-7f);
-	CHECK(std::abs(ScheduledLR(4, p4LrMid) - 0.65e-4f) < 1e-7f);
-	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps) - 0.5e-4f) < 1e-7f);
+	// Verify per-phase LR schedule: P1=2e-4, P2=1e-4, P3=0.8e-4, P4=0.5e-4.
+	CHECK(std::abs(ScheduledLR(1, 0) - 2e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(2, kPhase1EndTimesteps) - 1e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(3, kPhase2EndTimesteps) - 0.8e-4f) < 1e-7f);
+	CHECK(std::abs(ScheduledLR(4, kPhase3EndTimesteps) - 0.5e-4f) < 1e-7f);
 	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps + 20'000'000'000ULL) - 0.5e-4f) < 1e-7f);
 
 	// Phase boundaries and auto-phase advancement (P1-P4).

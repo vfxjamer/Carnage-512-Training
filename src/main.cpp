@@ -199,19 +199,8 @@ namespace {
 
 		switch (phase) {
 		case 1:
-			return random();
 		case 2:
-			return new CombinedState({
-				{ random(), 75.f },
-				{ new AerialShotState(), 12.5f },
-				{ new WallAirDribbleState(), 12.5f }
-			});
 		case 3:
-			return new CombinedState({
-				{ random(), 50.f },
-				{ new AerialShotState(), 25.f },
-				{ new WallAirDribbleState(), 25.f }
-			});
 		case 4:
 			return new CombinedState({
 				{ new KickoffState(), 50.f },
@@ -799,14 +788,8 @@ int main(int argc, char* argv[]) {
 
 		if (forceKickoffOnly) {
 			RG_LOG("State setter: 100% StateSetter.Kickoff.Only");
-		} else if (activePhase == 1) {
-			RG_LOG("State setter: 100% RandomState(true, true, false)");
-		} else if (activePhase == 2) {
-			RG_LOG("State setter: 75% RandomState / 12.5% AerialShot / 12.5% WallAirDribble");
-		} else if (activePhase == 3) {
-			RG_LOG("State setter: 50% RandomState / 25% AerialShot / 25% WallAirDribble");
-		} else if (activePhase == 4) {
-			RG_LOG("State setter: 50% KickoffState / 50% RandomState(true, true, false) (GCO ramp 10B->11B)");
+		} else {
+			RG_LOG("State setter: 50% KickoffState / 50% RandomState(true, true, false)");
 		}
 
 		const uint64_t stageStartTimesteps = runtime.countedTimesteps;
