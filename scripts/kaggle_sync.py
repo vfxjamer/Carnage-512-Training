@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Reliable Kaggle Dataset sync for Carnage-512 (100M checkpoints, CSVs, and logs).
-Supports both one-shot (`--once`) and continuous 100M-checkpoint watching (`--watch`).
+Reliable Kaggle Dataset sync for Carnage-512 (50M checkpoints, CSVs, and logs).
+Supports both one-shot (`--once`) and continuous 50M-checkpoint watching (`--watch`).
 """
 
 from __future__ import annotations
@@ -343,7 +343,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--username", default="")
     parser.add_argument("--key", default="")
     parser.add_argument("--no-prune", action="store_true")
-    parser.add_argument("--watch", action="store_true", help="Poll every --poll-seconds and upload each new 100M checkpoint.")
+    parser.add_argument("--watch", action="store_true", help="Poll every --poll-seconds and upload each new 50M checkpoint.")
     args = parser.parse_args(argv)
 
     if args.watch:

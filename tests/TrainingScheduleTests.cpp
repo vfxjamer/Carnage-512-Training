@@ -37,7 +37,7 @@ int main() {
 	CHECK(kCurrentRunTimesteps == 0ULL);
 	CHECK(kPhase3EndTimesteps == 10'000'000'000ULL);
 	CHECK(kPhase4RampEndTimesteps == 11'000'000'000ULL);
-	CHECK(kCheckpointTimesteps == 100'000'000ULL);
+	CHECK(kCheckpointTimesteps == 50'000'000ULL);
 	CHECK(kSaveCheckpointsOnlyOnInterval);
 	CHECK(kCheckpointsToKeep == -1);
 	CHECK(kMaxOldVersions == 32);
@@ -61,17 +61,17 @@ int main() {
 	CHECK(p1.startTimesteps == 0ULL && p1.endTimesteps == 100'000'000ULL);
 
 	const auto p2 = GetPhaseHyperparameters(2);
-	CHECK(std::abs(p2.lr - 1e-4f) < 1e-7f && p2.gamma == 0.990f);
+	CHECK(std::abs(p2.lr - 1e-4f) < 1e-7f && std::abs(p2.gamma - 0.993f) < 1e-6f);
 	CHECK(p2.timestepsPerIteration == 200'000 && p2.miniBatchSize == 25'000 && p2.oldVersionChance == 0.f);
 	CHECK(p2.startTimesteps == 100'000'000ULL && p2.endTimesteps == 1'000'000'000ULL);
 
 	const auto p3 = GetPhaseHyperparameters(3);
-	CHECK(std::abs(p3.lr - 0.8e-4f) < 1e-7f && p3.gamma == 0.993f);
+	CHECK(std::abs(p3.lr - 0.8e-4f) < 1e-7f && std::abs(p3.gamma - 0.995f) < 1e-6f);
 	CHECK(p3.timestepsPerIteration == 400'000 && p3.miniBatchSize == 25'000 && p3.oldVersionChance == 0.15f);
 	CHECK(p3.startTimesteps == 1'000'000'000ULL && p3.endTimesteps == 10'000'000'000ULL);
 
 	const auto p4 = GetPhaseHyperparameters(4);
-	CHECK(std::abs(p4.lr - 0.5e-4f) < 1e-7f && std::abs(p4.gamma - 0.990f) < 1e-6f);
+	CHECK(std::abs(p4.lr - 0.5e-4f) < 1e-7f && std::abs(p4.gamma - 0.997f) < 1e-6f);
 	CHECK(p4.timestepsPerIteration == 1'000'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
@@ -158,11 +158,14 @@ int main() {
 	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase4RampEndTimesteps) - 0.0f) < 1e-6f);
 	CHECK(std::abs(ScheduledPhase4NonGoalRewardMultiplier(kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.0f) < 1e-6f);
 
-	CHECK(std::abs(ScheduledGamma(3, kPhase3EndTimesteps - 1) - 0.993f) < 1e-6f);
-	CHECK(std::abs(ScheduledGamma(4, kPhase3EndTimesteps) - 0.990f) < 1e-6f);
-	CHECK(std::abs(ScheduledGamma(4, p4Mid) - 0.9945f) < 1e-5f);
-	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps) - 0.999f) < 1e-6f);
-	CHECK(std::abs(ScheduledGamma(4, kPhase4RampEndTimesteps + 5'000'000'000ULL) - 0.999f) < 1e-6f);
+	// Verify gamma schedule: P1=0.990, P2=0.993, P3=0.995, P4 (10B->40B)=0.997, >=40B=0.999.
+	CHECK(std::abs(ScheduledGamma(1, 0) - 0.990f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(2, kPhase1EndTimesteps) - 0.993f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(3, kPhase2EndTimesteps) - 0.995f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase3EndTimesteps) - 0.997f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase4LRDecayEndTimesteps - 1) - 0.997f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase4LRDecayEndTimesteps) - 0.999f) < 1e-6f);
+	CHECK(std::abs(ScheduledGamma(4, kPhase4LRDecayEndTimesteps + 5'000'000'000ULL) - 0.999f) < 1e-6f);
 
 	// Verify per-phase LR schedule: P1=2e-4, P2=1e-4, P3=0.8e-4, P4=0.5e-4.
 	CHECK(std::abs(ScheduledLR(1, 0) - 2e-4f) < 1e-7f);

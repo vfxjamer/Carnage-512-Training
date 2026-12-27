@@ -20,15 +20,15 @@ namespace Carnage::Training {
 	inline constexpr std::uint64_t kPhase1EndTimesteps = 100'000'000ULL;       // 100M
 	inline constexpr std::uint64_t kPhase2EndTimesteps = 1'000'000'000ULL;     // 1B
 	inline constexpr std::uint64_t kPhase3EndTimesteps = 10'000'000'000ULL;       // 10B
-	inline constexpr std::uint64_t kPhase4RampEndTimesteps = 11'000'000'000ULL;   // 11B (GCO strip + gamma ramp)
-	inline constexpr std::uint64_t kPhase4LRDecayEndTimesteps = 40'000'000'000ULL;// 40B (LR decay end)
+	inline constexpr std::uint64_t kPhase4RampEndTimesteps = 11'000'000'000ULL;   // 11B
+	inline constexpr std::uint64_t kPhase4LRDecayEndTimesteps = 40'000'000'000ULL;// 40B (gamma -> 0.999)
 
 	inline constexpr std::uint64_t kOneVOneTimesteps = kPhase4RampEndTimesteps;
 	inline constexpr std::uint64_t kTwoVTwoTimesteps = 0ULL;
-	inline constexpr std::uint64_t kCurrentRunTimesteps = 0ULL; // Open-ended (runs continuously past 11B).
-	inline constexpr std::uint64_t kCheckpointTimesteps = 100'000'000ULL;
+	inline constexpr std::uint64_t kCurrentRunTimesteps = 0ULL; // Open-ended (runs continuously past 40B).
+	inline constexpr std::uint64_t kCheckpointTimesteps = 50'000'000ULL;
 	inline constexpr bool kSaveCheckpointsOnlyOnInterval = true;
-	inline constexpr int kCheckpointsToKeep = -1; // Keep every 100M checkpoint (~12 MB each for 512x512x256).
+	inline constexpr int kCheckpointsToKeep = -1; // Keep every 50M checkpoint (~12 MB each for 512x512x256).
 	inline constexpr int kMaxOldVersions = 32;
 	inline constexpr std::uint64_t kEvalTimesteps = 25'000'000ULL;
 	inline constexpr std::uint64_t kRewardMetricsIntervalTimesteps = 5'000'000ULL;
@@ -58,7 +58,7 @@ namespace Carnage::Training {
 	inline constexpr std::int64_t kPhase4BatchSize = 1'000'000;
 	inline constexpr float kPhase4LRStart = 0.5e-4f;
 	inline constexpr float kPhase4LREnd = 0.5e-4f;
-	inline constexpr float kPhase4GammaStart = 0.990f;
+	inline constexpr float kPhase4GammaStart = 0.997f;
 	inline constexpr float kPhase4GammaEnd = 0.999f;
 	inline constexpr float kP4EntropyHardCap = 0.65f;
 	inline constexpr float kP4EntropyFirstFloor = 0.45f;
@@ -141,8 +141,8 @@ namespace Carnage::Training {
 	constexpr PhaseHyperparameters GetPhaseHyperparameters(int phase) {
 		switch (phase) {
 		case 1: return { 0ULL, kPhase1EndTimesteps, 100'000, kPPOMiniBatchSize, kPPOEpochs, 2e-4f, 0.990f, kPhase1EntropyScale, 0.00f, 0.0f, 0.0, 100'000'000ULL };
-		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 200'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.990f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
-		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 400'000, kPPOMiniBatchSize, kPPOEpochs, 0.8e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
+		case 2: return { kPhase1EndTimesteps, kPhase2EndTimesteps, 200'000, kPPOMiniBatchSize, kPPOEpochs, 1e-4f, 0.993f, kEntropyScaleSeedOnClimb, 0.00f, 0.0f, 0.0, 100'000'000ULL };
+		case 3: return { kPhase2EndTimesteps, kPhase3EndTimesteps, 400'000, kPPOMiniBatchSize, kPPOEpochs, 0.8e-4f, 0.995f, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		case 4: return { kPhase3EndTimesteps, kPhase4RampEndTimesteps, kPhase4BatchSize, kPPOMiniBatchSize, kPPOEpochs, kPhase4LREnd, kPhase4GammaStart, kEntropyScaleSeedOnClimb, 0.15f, 0.0f, 0.0, 500'000'000ULL };
 		default: return {};
 		}
@@ -197,21 +197,11 @@ namespace Carnage::Training {
 		return GetPhaseHyperparameters(activePhase).lr;
 	}
 
-	/// Returns effective GAE gamma; ramps linearly 0.990 -> 0.999 from 10B to 11B in Phase 4.
+	/// Returns effective GAE gamma: P1=0.990, P2=0.993, P3=0.995, P4 (10B->40B)=0.997, >=40B=0.999.
 	constexpr float ScheduledGamma(int activePhase, std::uint64_t totalTimesteps) {
 		if (activePhase < 4)
 			return GetPhaseHyperparameters(activePhase).gamma;
-		if (totalTimesteps <= kPhase3EndTimesteps)
-			return kPhase4GammaStart;
-		if (totalTimesteps >= kPhase4RampEndTimesteps)
-			return kPhase4GammaEnd;
-		const double span = static_cast<double>(kPhase4RampEndTimesteps - kPhase3EndTimesteps);
-		const double progress = static_cast<double>(totalTimesteps - kPhase3EndTimesteps) / span;
-		return std::clamp(
-			static_cast<float>(kPhase4GammaStart + progress * (kPhase4GammaEnd - kPhase4GammaStart)),
-			kPhase4GammaStart,
-			kPhase4GammaEnd
-		);
+		return (totalTimesteps >= kPhase4LRDecayEndTimesteps) ? kPhase4GammaEnd : kPhase4GammaStart;
 	}
 
 	/// Returns the active training phase for totalTimesteps when autoPhase is enabled (only advances forward).
