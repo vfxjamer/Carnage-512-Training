@@ -75,28 +75,18 @@ int main() {
 	CHECK(p4.timestepsPerIteration == 600'000 && p4.miniBatchSize == 25'000 && p4.oldVersionChance == 0.15f);
 	CHECK(p4.startTimesteps == 10'000'000'000ULL && p4.endTimesteps == 11'000'000'000ULL);
 
-	// Verify P1-P3 reward weights.
-	const auto r1 = GetPhaseRewardWeights(1);
-	CHECK(r1.anyTouch == 50.0f && r1.speedTowardBall == 5.0f && r1.faceBall == 1.0f && r1.inAir == 0.15f);
-	CHECK(r1.goalWeight == 0.f && r1.ballToGoal == 0.f && r1.saveBoost == 0.f);
-
-	const auto r2 = GetPhaseRewardWeights(2);
-	CHECK(r2.anyTouch == 0.f && r2.touchCooldown == 2.0f && r2.touchCooldownStrength == 0.f);
-	CHECK(r2.touchAccel == 6.0f && r2.strongTouch == 4.0f);
-	CHECK(r2.ballToGoal == 3.0f && r2.speedTowardBall == 1.0f && r2.ballToGoal > r2.speedTowardBall);
-	CHECK(r2.faceBall == 0.25f && r2.inAir == 0.15f);
-	CHECK(r2.boostPickup == 2.5f && r2.saveBoost == 0.f);
-	CHECK(r2.airTouch == 5.0f && r2.goalWeight == 30.0f && r2.aerialGoalBonus == 0.f);
-
-	const auto r3 = GetPhaseRewardWeights(3);
-	CHECK(r3.anyTouch == 0.f && r3.touchCooldown == 0.f && r3.touchCooldownStrength == 12.0f);
-	CHECK(r3.touchAccel == 4.0f && r3.strongTouch == 0.f);
-	CHECK(r3.speedTowardBall == 0.f && r3.faceBall == 0.f && r3.ballToGoal == 0.f);
-	CHECK(r3.inAir == 0.05f && r3.boostPickup == 2.5f && std::abs(r3.saveBoost - 0.12f) < 1e-6f);
-	CHECK(r3.airTouch == 12.0f && std::abs(r3.aerialChase - 0.35f) < 1e-6f);
-	CHECK(r3.waveDash == 5.0f && r3.wallWaveDash == 5.0f && r3.speedFlip == 2.0f);
-	CHECK(r3.demoBump == 5.0f && r3.goalSpeed == 10.0f && r3.goalWeight == 40.0f);
-	CHECK(std::abs(r3.aerialGoalBonus - 16.0f) < 1e-5f); // 40% of 40.0 max at ceiling
+	// Verify P1-P4 are pure GCO (GoalAndConcede only; all other rewards removed).
+	for (int p = 1; p <= 4; p++) {
+		const auto r = GetPhaseRewardWeights(p);
+		CHECK(r.inAir == 0.f && r.faceBall == 0.f && r.speedTowardBall == 0.f);
+		CHECK(r.anyTouch == 0.f && r.touchCooldown == 0.f && r.touchCooldownStrength == 0.f);
+		CHECK(r.touchAccel == 0.f && r.strongTouch == 0.f && r.ballToGoal == 0.f);
+		CHECK(r.airTouch == 0.f && r.aerialChase == 0.f && r.waveDash == 0.f && r.wallWaveDash == 0.f);
+		CHECK(r.speedFlip == 0.f && r.boostPickup == 0.f && r.saveBoost == 0.f);
+		CHECK(r.demoBump == 0.f && r.goalSpeed == 0.f && r.aerialGoalBonus == 0.f);
+		CHECK(r.goalWeight == (p <= 2 ? 30.0f : 40.0f));
+		CHECK(std::abs(r.concedeScale - (-0.8f)) < 1e-6f);
+	}
 
 	// Verify ScheduledTargetEntropy curve (P1 off, P2 0.60 -> 0.45, P3 0.60 -> 0.45).
 	CHECK(ScheduledTargetEntropy(1, 0) < 0.f);

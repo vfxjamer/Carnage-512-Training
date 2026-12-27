@@ -130,10 +130,10 @@ namespace Carnage::Training {
 
 	constexpr const char* PhaseDisplayName(int phase) {
 		switch (phase) {
-		case 1: return "1 (Touch)";
-		case 2: return "2 (Score & Defend)";
-		case 3: return "3 (Plat-Diamond Mechs)";
-		case 4: return "4 (GCO Transition & Pure GCO)";
+		case 1: return "1 (GCO)";
+		case 2: return "2 (GCO)";
+		case 3: return "3 (GCO)";
+		case 4: return "4 (GCO)";
 		default: return "unknown";
 		}
 	}
@@ -152,40 +152,13 @@ namespace Carnage::Training {
 		PhaseRewardWeights w = {};
 		w.concedeScale = kConcedeScale;
 		switch (phase) {
-		case 1: // Touch (ZealanL starting weights; no scoring rewards)
-			w.anyTouch = 50.0f;
-			w.speedTowardBall = 5.0f;
-			w.faceBall = 1.0f;
-			w.inAir = 0.15f;
-			break;
-		case 2: // Score & Defend (zero-sum defense via BallToGoal + GoalReward)
-			w.touchCooldown = 2.0f;
-			w.touchAccel = 6.0f;
-			w.strongTouch = 4.0f;
-			w.speedTowardBall = 1.0f;
-			w.faceBall = 0.25f;
-			w.inAir = 0.15f;
-			w.ballToGoal = 3.0f;
-			w.boostPickup = 2.5f;
-			w.airTouch = 5.0f;
+		case 1:
+		case 2:
 			w.goalWeight = 30.0f;
 			break;
-		case 3: // Plat-Diamond Mechs
-		case 4: // Starts from P3 base weights; non-GoalAndConcede weights strip linearly 1.0 -> 0.0 over 10B -> 11B.
-			w.touchCooldownStrength = 12.0f;
-			w.touchAccel = 4.0f;
-			w.inAir = 0.05f;
-			w.boostPickup = 2.5f;
-			w.saveBoost = 0.12f;
-			w.airTouch = 12.0f;
-			w.aerialChase = 0.35f;
-			w.waveDash = 5.0f;
-			w.wallWaveDash = 5.0f;
-			w.speedFlip = 2.0f;
-			w.goalSpeed = 10.0f;
-			w.demoBump = 5.0f;
+		case 3:
+		case 4:
 			w.goalWeight = 40.0f;
-			w.aerialGoalBonus = kAerialGoalBonusFraction * w.goalWeight; // 16.0f max at ceiling
 			break;
 		default:
 			break;

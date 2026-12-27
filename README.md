@@ -14,15 +14,14 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
 
 | Phase | Timesteps | Batch / Iter | Minibatch | Epochs | LR (policy & critic) | Gamma | Old version chance |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 (Touch) | 0 → 100M | 50,000 | 25,000 | 2 | `2e-4` | `0.990` | `0.00` |
-| 2 (Score & Defend) | 100M → 1B | 75,000 | 25,000 | 2 | `1.5e-4` | `0.990` | `0.00` |
-| 3 (Plat-Diamond Mechs) | 1B → 10B | 100,000 | 25,000 | 2 | `1e-4` | `0.993` | `0.15` |
-| 4 (GCO Transition & Pure GCO) | 10B → 11B (ramp), 11B+ (steady) | 600,000 | 25,000 | 2 | `0.8e-4 → 0.5e-4` (10B → 40B, then hold) | `0.990 → 0.999` | `0.15` |
+| 1 (GCO) | 0 → 100M | 50,000 | 25,000 | 2 | `2e-4` | `0.990` | `0.00` |
+| 2 (GCO) | 100M → 1B | 75,000 | 25,000 | 2 | `1.5e-4` | `0.990` | `0.00` |
+| 3 (GCO) | 1B → 10B | 100,000 | 25,000 | 2 | `1e-4` | `0.993` | `0.15` |
+| 4 (GCO) | 10B → 11B (ramp), 11B+ (steady) | 600,000 | 25,000 | 2 | `0.8e-4 → 0.5e-4` (10B → 40B, then hold) | `0.990 → 0.999` | `0.15` |
 
 - `DefaultObsPadded(3)` (165 obs), `CarnageAction` (108 actions), tick skip `8`, action delay `7`.
-- Zero-sum opponent scale `0.8`, concede scale `-0.8`, aerial goal bonus `40%` of goal weight (height-scaled).
-- **Phase 4 (`10B → 11B`):**
-  - All non-`GoalAndConcede` rewards (including `AerialGoalBonus`, `GoalSpeed`, touches, boost, aerials, wavedashes, speedflip, demos) linearly strip from `1.0×` at `10B` down to `0.0×` at `11B+`, leaving **only `GoalAndConcede`**.
+- **Pure GCO from Phase 1:** all shaped/auxiliary rewards are removed (`0.0`). Only `GoalAndConcede` (`GoalReward(-0.8)`) is active across P1–P4 (`30.0` in P1–P2, `40.0` in P3–P4).
+- **Phase 4 (`10B → 11B+`):**
   - `gaeGamma` ramps linearly live from `0.990` at `10B` to `0.999` at `11B+`.
   - Policy & critic LR start at `0.8e-4` at `10B`, decay linearly to `0.5e-4` at `40B`, and hold at `0.5e-4` thereafter. Batch size is `600,000` (`24` minibatches of `25,000` per epoch).
   - **Entropy controller** (hard cap `0.65` with brake): stage `0` decays to `0.45` → stage `1` slowly bumps to `0.60` → stage `2` decays to `0.40` → stage `3` holds inside `[0.40, 0.50]` indefinitely (`p4_stage` persisted in `entropy_controller.json`).
