@@ -109,11 +109,11 @@ namespace Carnage::Training {
 	};
 
 	struct EntropyControllerState {
-		float currentScale = kPhase1EntropyScale;
+		float currentScale = kEntropyScaleSeedOnClimb;
 		float emaEntropy = 0.f;
 		bool hasEma = false;
 		int lastPhase = 0;
-		// Phase 4 state machine:
+		// Continuous 4-stage entropy loop across P1-P4 (never resets on phase transitions):
 		// 0 = decay -> 0.45, 1 = slowly bump -> 0.60, 2 = decay -> 0.40, 3 = hold inside [0.40, 0.50].
 		int p4Stage = 0;
 	};
@@ -295,108 +295,70 @@ namespace Carnage::Training {
 		return std::clamp(target, kEntropyTargetMin, kEntropyTargetMax);
 	}
 
-	/// Updates entropyScale for P1 (fixed), P2-P3 (linear 0.60 -> 0.45), and P4 (hard cap 0.65:
-	/// stage 0 decay -> 0.45, stage 1 slow bump -> 0.60, stage 2 decay -> 0.40, stage 3 hold [0.40, 0.50]).
+	/// Continuous 4-stage entropy controller across ALL phases (P1-P4, hard cap 0.65):
+	/// stage 0 decay -> 0.45, stage 1 slow bump -> 0.60, stage 2 decay -> 0.40, stage 3 hold [0.40, 0.50].
+	/// Never resets stage or scale on phase transitions.
 	constexpr float StepEntropyController(
 		EntropyControllerState& state,
 		int activePhase,
-		std::uint64_t totalTimesteps,
+		std::uint64_t,
 		float measuredEntropy
 	) {
-		if (activePhase == 4) {
-			if (state.lastPhase != 4) {
-				state.p4Stage = 0;
-				state.lastPhase = 4;
-			}
-			if (measuredEntropy >= 0.f && measuredEntropy <= 1.0001f) {
-				state.emaEntropy = state.hasEma
-					? (kEntropyControllerEmaDecay * state.emaEntropy + (1.f - kEntropyControllerEmaDecay) * measuredEntropy)
-					: measuredEntropy;
-				state.hasEma = true;
-			}
-			if (!state.hasEma)
-				return state.currentScale;
-
-			const float h = state.emaEntropy;
-			// Advance Phase 4 stage machine on threshold crossings.
-			if (state.p4Stage == 0 && h <= kP4EntropyFirstFloor)
-				state.p4Stage = 1;
-			else if (state.p4Stage == 1 && h >= kP4EntropyBumpTarget)
-				state.p4Stage = 2;
-			else if (state.p4Stage == 2 && h <= kP4EntropyFinalLow)
-				state.p4Stage = 3;
-
-			// Hard ceiling guard active across every Phase 4 stage.
-			if (h > kP4EntropyHardCap) {
-				const float error = kP4EntropyHardCap - h;
-				const float delta = std::clamp(error * kP4EntropyOverCapGain, -kEntropyControllerMaxDelta, 0.f);
-				state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
-				return state.currentScale;
-			}
-
-			float error = 0.f;
-			float gain = kEntropyControllerGain;
-			float maxUp = kEntropyControllerMaxDelta;
-			float maxDown = kEntropyControllerMaxDelta;
-			if (state.p4Stage == 0) {
-				// Decay toward 0.45.
-				error = kP4EntropyFirstFloor - h;
-			} else if (state.p4Stage == 1) {
-				// Slowly bump toward 0.60.
-				error = kP4EntropyBumpTarget - h;
-				gain = kP4EntropyBumpGain;
-				maxUp = kP4EntropyBumpMaxDelta;
-			} else if (state.p4Stage == 2) {
-				// Decay toward 0.40.
-				error = kP4EntropyFinalLow - h;
-			} else {
-				// Hold steady inside [0.40, 0.50] for the rest of runtime.
-				if (h < kP4EntropyFinalLow)
-					error = kP4EntropyFinalLow - h;
-				else if (h > kP4EntropyFinalHigh)
-					error = kP4EntropyFinalHigh - h;
-				else
-					return state.currentScale;
-			}
-
-			const float absError = error < 0.f ? -error : error;
-			if (absError > kEntropyControllerDeadband) {
-				const float delta = std::clamp(error * gain, -maxDown, maxUp);
-				state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
-			}
-			return state.currentScale;
-		}
-
-		const float targetH = ScheduledTargetEntropy(activePhase, totalTimesteps);
-		if (targetH < 0.f) {
-			state.currentScale = kPhase1EntropyScale;
-			state.lastPhase = activePhase;
-			return state.currentScale;
-		}
-
-		if (state.lastPhase != activePhase) {
-			if (state.currentScale < kEntropyScaleSeedOnClimb)
-				state.currentScale = kEntropyScaleSeedOnClimb;
-			state.lastPhase = activePhase;
-		}
-
+		state.lastPhase = activePhase;
 		if (measuredEntropy >= 0.f && measuredEntropy <= 1.0001f) {
 			state.emaEntropy = state.hasEma
 				? (kEntropyControllerEmaDecay * state.emaEntropy + (1.f - kEntropyControllerEmaDecay) * measuredEntropy)
 				: measuredEntropy;
 			state.hasEma = true;
 		}
-
 		if (!state.hasEma)
 			return state.currentScale;
 
-		const float error = targetH - state.emaEntropy;
+		const float h = state.emaEntropy;
+		// Advance stage machine on threshold crossings.
+		if (state.p4Stage == 0 && h <= kP4EntropyFirstFloor)
+			state.p4Stage = 1;
+		else if (state.p4Stage == 1 && h >= kP4EntropyBumpTarget)
+			state.p4Stage = 2;
+		else if (state.p4Stage == 2 && h <= kP4EntropyFinalLow)
+			state.p4Stage = 3;
+
+		// Hard ceiling guard active across every phase and stage.
+		if (h > kP4EntropyHardCap) {
+			const float error = kP4EntropyHardCap - h;
+			const float delta = std::clamp(error * kP4EntropyOverCapGain, -kEntropyControllerMaxDelta, 0.f);
+			state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
+			return state.currentScale;
+		}
+
+		float error = 0.f;
+		float gain = kEntropyControllerGain;
+		float maxUp = kEntropyControllerMaxDelta;
+		float maxDown = kEntropyControllerMaxDelta;
+		if (state.p4Stage == 0) {
+			// Decay toward 0.45.
+			error = kP4EntropyFirstFloor - h;
+		} else if (state.p4Stage == 1) {
+			// Slowly bump toward 0.60.
+			error = kP4EntropyBumpTarget - h;
+			gain = kP4EntropyBumpGain;
+			maxUp = kP4EntropyBumpMaxDelta;
+		} else if (state.p4Stage == 2) {
+			// Decay toward 0.40.
+			error = kP4EntropyFinalLow - h;
+		} else {
+			// Hold steady inside [0.40, 0.50] for the rest of runtime.
+			if (h < kP4EntropyFinalLow)
+				error = kP4EntropyFinalLow - h;
+			else if (h > kP4EntropyFinalHigh)
+				error = kP4EntropyFinalHigh - h;
+			else
+				return state.currentScale;
+		}
+
 		const float absError = error < 0.f ? -error : error;
 		if (absError > kEntropyControllerDeadband) {
-			const float gain = (state.emaEntropy > kEntropyTargetMax)
-				? kEntropyControllerOverCapGain
-				: kEntropyControllerGain;
-			const float delta = std::clamp(error * gain, -kEntropyControllerMaxDelta, kEntropyControllerMaxDelta);
+			const float delta = std::clamp(error * gain, -maxDown, maxUp);
 			state.currentScale = std::clamp(state.currentScale + delta, kEntropyScaleMin, kEntropyScaleMax);
 		}
 		return state.currentScale;

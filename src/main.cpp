@@ -897,11 +897,7 @@ int main(int argc, char* argv[]) {
 		runtime.hasEntropyScaleOverride = entropyScaleOverride.has_value();
 		const float initialEntropyScale = entropyScaleOverride.has_value()
 			? *entropyScaleOverride
-			: (activePhase == 1
-				? Carnage::Training::kPhase1EntropyScale
-				: (runtime.entropyController.lastPhase == activePhase
-					? runtime.entropyController.currentScale
-					: std::max(runtime.entropyController.currentScale, Carnage::Training::kEntropyScaleSeedOnClimb)));
+			: runtime.entropyController.currentScale;
 		config.ppo.entropyScale = initialEntropyScale;
 		config.ppo.maskEntropy = true;
 		runtime.hasPolicyTempOverride = policyTempOverride.has_value();
@@ -972,22 +968,14 @@ int main(int argc, char* argv[]) {
 					activeLearner->lastPolicyEntropy
 				);
 				activeLearner->SetEntropyScale(targetEntropyScale);
-				const float targetH = Carnage::Training::ScheduledTargetEntropy(activePhase, totalTs);
-				if ((activePhase == 4 || targetH >= 0.f)
-					&& (targetEntropyScale != prevScale || prevP4Stage != runtime.entropyController.p4Stage || (++runtime.entropyLogCounter % 10ULL == 0ULL))) {
-					if (activePhase == 4) {
-						RG_LOG("EntropyCtrl | phase=4 p4Stage=" << runtime.entropyController.p4Stage
-							<< " gamma=" << activeLearner->config.ppo.gaeGamma
-							<< " lr=" << activeLearner->config.ppo.policyLR
-							<< " nonGoalScale=" << Carnage::Training::ScheduledPhase4NonGoalRewardMultiplier(totalTs)
-							<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
-							<< " entropyScale=" << targetEntropyScale);
-					} else {
-						RG_LOG("EntropyCtrl | phase=" << activePhase
-							<< " H_target=" << targetH
-							<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
-							<< " entropyScale=" << targetEntropyScale);
-					}
+				report["Training/EntropyStage"] = static_cast<float>(runtime.entropyController.p4Stage);
+				if (targetEntropyScale != prevScale || prevP4Stage != runtime.entropyController.p4Stage || (++runtime.entropyLogCounter % 10ULL == 0ULL)) {
+					RG_LOG("EntropyCtrl | phase=" << activePhase
+						<< " stage=" << runtime.entropyController.p4Stage
+						<< " gamma=" << activeLearner->config.ppo.gaeGamma
+						<< " lr=" << activeLearner->config.ppo.policyLR
+						<< " H_ema=" << (runtime.entropyController.hasEma ? runtime.entropyController.emaEntropy : -1.f)
+						<< " entropyScale=" << targetEntropyScale);
 				}
 				if (targetEntropyScale != prevScale || prevP4Stage != runtime.entropyController.p4Stage)
 					SaveEntropyControllerState(runtime.entropyStatePath, runtime.entropyController);

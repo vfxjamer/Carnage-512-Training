@@ -100,42 +100,54 @@ int main() {
 	CHECK(std::abs(ScheduledTargetEntropy(3, p3Mid) - 0.525f) < 1e-5f);
 	CHECK(std::abs(ScheduledTargetEntropy(3, kPhase3EndTimesteps) - 0.45f) < 1e-6f);
 
-	// Verify closed-loop StepEntropyController behavior.
+	// Verify unified continuous 4-stage entropy controller across ALL phases (P1-P4).
+	// Hard cap 0.65: stage 0 decay->0.45, stage 1 slow bump->0.60, stage 2 decay->0.40, stage 3 hold [0.40, 0.50].
+	// Must NOT reset stage or scale when phases advance.
 	{
 		EntropyControllerState ec = {};
-		// P1 stays fixed at 0.010.
-		CHECK(std::abs(StepEntropyController(ec, 1, 1000, 0.25f) - 0.010f) < 1e-6f);
-		CHECK(std::abs(ec.currentScale - 0.010f) < 1e-6f);
+		CHECK(std::abs(ec.currentScale - kEntropyScaleSeedOnClimb) < 1e-6f);
 
-		// Entering P2 seeds scale up to 0.035; low entropy (0.20) raises scale with slew cap +0.004.
-		const float sClimb = StepEntropyController(ec, 2, kPhase1EndTimesteps, 0.20f);
-		CHECK(std::abs(sClimb - (kEntropyScaleSeedOnClimb + kEntropyControllerMaxDelta)) < 1e-6f);
+		// Starts in P1 stage 0; pulls down when above 0.45.
+		const float s0 = StepEntropyController(ec, 1, 1000, 0.60f);
+		CHECK(ec.lastPhase == 1 && ec.p4Stage == 0 && s0 < kEntropyScaleSeedOnClimb);
 
-		// Deadband holds scale steady when |target - ema| <= 0.005.
-		EntropyControllerState db = { 0.040f, 0.60f, true, 2 };
-		const float sHold = StepEntropyController(db, 2, kPhase1EndTimesteps, 0.60f);
-		CHECK(std::abs(sHold - 0.040f) < 1e-6f);
+		// Hard cap guard at > 0.65 fires downward strongly in any phase (stage 0 stays 0; stage 1 advances to 2 at >= 0.60).
+		EntropyControllerState cap0 = { 0.040f, 0.68f, true, 1, 0 };
+		const float sCap0 = StepEntropyController(cap0, 2, kPhase1EndTimesteps, 0.68f);
+		CHECK(cap0.p4Stage == 0 && std::abs(sCap0 - (0.040f - kEntropyControllerMaxDelta)) < 1e-6f);
+		EntropyControllerState cap = { 0.040f, 0.68f, true, 1, 1 };
+		const float sCap = StepEntropyController(cap, 2, kPhase1EndTimesteps, 0.68f);
+		CHECK(cap.p4Stage == 2 && std::abs(sCap - (0.040f - kEntropyControllerMaxDelta)) < 1e-6f);
 
-		// Over-cap brake (ema > 0.60) uses 2x downward gain (0.40).
-		EntropyControllerState oc = { 0.040f, 0.61f, true, 2 };
-		const float sBrake = StepEntropyController(oc, 2, kPhase1EndTimesteps, 0.61f);
-		CHECK(std::abs(sBrake - (0.040f - 0.004f)) < 1e-6f);
+		// Stage 0 -> stage 1 at <= 0.45; slowly bumps upward (capped at kP4EntropyBumpMaxDelta).
+		EntropyControllerState b = { 0.040f, 0.44f, true, 1, 0 };
+		const float sBump = StepEntropyController(b, 2, kPhase1EndTimesteps, 0.44f);
+		CHECK(b.p4Stage == 1 && sBump > 0.040f);
+		CHECK((sBump - 0.040f) <= kP4EntropyBumpMaxDelta + 1e-6f);
 
-		// Verify 2x gain magnitude strictly exceeds normal gain below cap for identical error (0.008).
-		EntropyControllerState belowCap = { 0.040f, 0.500f, true, 2 };
-		const float sUp = StepEntropyController(belowCap, 2, p2Mid /*0.525*/, 0.500f); // err=+0.025 -> +0.004? Check smaller:
-		EntropyControllerState mildUp = { 0.040f, 0.517f, true, 2 };
-		EntropyControllerState mildOver = { 0.040f, 0.608f, true, 2 };
-		const float dUp = StepEntropyController(mildUp, 2, p2Mid /*0.525*/, 0.517f) - 0.040f; // err=+0.008 * 0.20 = +0.0016
-		const float dDown = 0.040f - StepEntropyController(mildOver, 2, kPhase1EndTimesteps /*0.600*/, 0.608f); // err=-0.008 * 0.40 = -0.0032
-		CHECK(sUp > 0.040f);
-		CHECK(std::abs(dDown - 2.f * dUp) < 1e-5f);
+		// Stage 1 -> stage 2 at >= 0.60 across P2 -> P3 transition.
+		EntropyControllerState d = { 0.040f, 0.60f, true, 2, 1 };
+		const float sDecay = StepEntropyController(d, 3, kPhase2EndTimesteps, 0.60f);
+		CHECK(d.p4Stage == 2 && sDecay < 0.040f);
+
+		// Stage 2 -> stage 3 at <= 0.40 across P3 -> P4 transition (does NOT reset to 0!).
+		EntropyControllerState h = { 0.040f, 0.40f, true, 3, 2 };
+		const float sHoldEnter = StepEntropyController(h, 4, kPhase3EndTimesteps, 0.40f);
+		CHECK(h.p4Stage == 3 && std::abs(sHoldEnter - 0.040f) < 1e-6f);
+
+		// Inside [0.40, 0.50], scale holds flat indefinitely.
+		CHECK(std::abs(StepEntropyController(h, 4, kPhase4RampEndTimesteps, 0.45f) - 0.040f) < 1e-6f);
+		// Below 0.40 nudges up; above 0.50 nudges down.
+		EntropyControllerState loBand = { 0.040f, 0.35f, true, 4, 3 };
+		CHECK(StepEntropyController(loBand, 4, kPhase4RampEndTimesteps, 0.35f) > 0.040f);
+		EntropyControllerState hiBand = { 0.040f, 0.55f, true, 4, 3 };
+		CHECK(StepEntropyController(hiBand, 4, kPhase4RampEndTimesteps, 0.55f) < 0.040f);
 
 		// Min/max clamps.
-		EntropyControllerState lo = { kEntropyScaleMin, 0.90f, true, 2 };
-		CHECK(std::abs(StepEntropyController(lo, 2, kPhase2EndTimesteps, 0.90f) - kEntropyScaleMin) < 1e-6f);
-		EntropyControllerState hi = { kEntropyScaleMax, 0.05f, true, 2 };
-		CHECK(std::abs(StepEntropyController(hi, 2, kPhase1EndTimesteps, 0.05f) - kEntropyScaleMax) < 1e-6f);
+		EntropyControllerState lo = { kEntropyScaleMin, 0.90f, true, 4, 3 };
+		CHECK(std::abs(StepEntropyController(lo, 4, kPhase4RampEndTimesteps, 0.90f) - kEntropyScaleMin) < 1e-6f);
+		EntropyControllerState hi = { kEntropyScaleMax, 0.05f, true, 1, 1 };
+		CHECK(std::abs(StepEntropyController(hi, 1, 1000, 0.05f) - kEntropyScaleMax) < 1e-6f);
 	}
 
 	// Verify Phase 4 linear non-GoalAndConcede strip (10B -> 11B) and gamma ramp (0.990 -> 0.999).
@@ -159,43 +171,6 @@ int main() {
 	CHECK(std::abs(ScheduledLR(4, p4LrMid) - 0.65e-4f) < 1e-7f);
 	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps) - 0.5e-4f) < 1e-7f);
 	CHECK(std::abs(ScheduledLR(4, kPhase4LRDecayEndTimesteps + 20'000'000'000ULL) - 0.5e-4f) < 1e-7f);
-
-	// Verify Phase 4 4-stage entropy controller (hard cap 0.65: decay->0.45, slow bump->0.60, decay->0.40, hold [0.40, 0.50]).
-	{
-		EntropyControllerState p4ec = { 0.040f, 0.60f, true, 3, 0 };
-		// Enters P4 in stage 0, pulls down when above 0.45.
-		const float s0 = StepEntropyController(p4ec, 4, kPhase3EndTimesteps, 0.60f);
-		CHECK(p4ec.lastPhase == 4 && p4ec.p4Stage == 0 && s0 < 0.040f);
-
-		// Hard cap guard at > 0.65 fires downward strongly.
-		p4ec = { 0.040f, 0.68f, true, 4, 1 };
-		const float sCap = StepEntropyController(p4ec, 4, p4Mid, 0.68f);
-		CHECK(sCap < 0.040f && std::abs(sCap - (0.040f - kEntropyControllerMaxDelta)) < 1e-6f);
-
-		// Crossing down to 0.45 advances stage 0 -> stage 1 and slowly bumps upward (capped at kP4EntropyBumpMaxDelta).
-		p4ec = { 0.040f, 0.44f, true, 4, 0 };
-		const float sBump = StepEntropyController(p4ec, 4, p4Mid, 0.44f);
-		CHECK(p4ec.p4Stage == 1 && sBump > 0.040f);
-		CHECK((sBump - 0.040f) <= kP4EntropyBumpMaxDelta + 1e-6f);
-
-		// Crossing up to 0.60 advances stage 1 -> stage 2 and decays downward toward 0.40.
-		p4ec = { 0.040f, 0.60f, true, 4, 1 };
-		const float sDecay = StepEntropyController(p4ec, 4, p4Mid, 0.60f);
-		CHECK(p4ec.p4Stage == 2 && sDecay < 0.040f);
-
-		// Crossing down to 0.40 advances stage 2 -> stage 3 (hold [0.40, 0.50]).
-		p4ec = { 0.040f, 0.40f, true, 4, 2 };
-		const float sHoldEnter = StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.40f);
-		CHECK(p4ec.p4Stage == 3 && std::abs(sHoldEnter - 0.040f) < 1e-6f);
-
-		// Inside [0.40, 0.50], scale holds flat.
-		CHECK(std::abs(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.45f) - 0.040f) < 1e-6f);
-		// Below 0.40, scale increases; above 0.50, scale decreases.
-		p4ec = { 0.040f, 0.35f, true, 4, 3 };
-		CHECK(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.35f) > 0.040f);
-		p4ec = { 0.040f, 0.55f, true, 4, 3 };
-		CHECK(StepEntropyController(p4ec, 4, kPhase4RampEndTimesteps, 0.55f) < 0.040f);
-	}
 
 	// Phase boundaries and auto-phase advancement (P1-P4).
 	CHECK(PhaseAtTimesteps(0) == 1);

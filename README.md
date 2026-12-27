@@ -21,12 +21,12 @@ Compact 1v1 Rocket League PPO trainer (`{512, 512, 256}` policy and critic, **99
 
 - `DefaultObsPadded(3)` (165 obs), `CarnageAction` (108 actions), tick skip `8`, action delay `7`.
 - **Pure GCO from Phase 1:** all shaped/auxiliary rewards are removed (`0.0`). Only `GoalAndConcede` (`GoalReward(-0.8)`) is active across P1–P4 (`30.0` in P1–P2, `40.0` in P3–P4).
+- **Continuous Entropy Controller across P1–P4** (never resets on phase transitions; hard cap `0.65` with brake; `p4_stage` persisted in `entropy_controller.json`):
+  - Stage `0`: decay to `0.45` → Stage `1`: slowly bump to `0.60` → Stage `2`: decay to `0.40` → Stage `3`: hold inside `[0.40, 0.50]` indefinitely.
 - **Phase 4 (`10B → 11B+`):**
   - `gaeGamma` ramps linearly live from `0.990` at `10B` to `0.999` at `11B+`.
   - Policy & critic LR start at `0.8e-4` at `10B`, decay linearly to `0.5e-4` at `40B`, and hold at `0.5e-4` thereafter. Batch size is `1,000,000` (`40` minibatches of `25,000` per epoch).
-  - **Entropy controller** (hard cap `0.65` with brake): stage `0` decays to `0.45` → stage `1` slowly bumps to `0.60` → stage `2` decays to `0.40` → stage `3` holds inside `[0.40, 0.50]` indefinitely (`p4_stage` persisted in `entropy_controller.json`).
   - **State setter**: `50% KickoffState` / `50% RandomState(true, true, false)`.
-- P1 uses fixed `entropyScale = 0.010`; P2 & P3 use the closed-loop entropy target controller decaying linearly from `0.60` → `0.45`.
 - Terminals: `NoTouchCondition(10)` + `GoalScoreCondition()`.
 - Training is open-ended past `11B` unless `--max-steps` is specified.
 
